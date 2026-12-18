@@ -9,3 +9,34 @@ build/ios/xcode/overlay.json
 build/ios/xcode/gen/
 build/android/overlay.json
 build/android/gen/
+
+# Respaldos de desarrollo
+backup-*/
+backup-*
+*.bak
+*.backup
+
+# Bóveda y respaldos personales
+vault.g2fa
+*.g2fabak
+*.g2fa
+GEN2FA/backups/
+
+# Exportaciones de autenticadores
+*.2fas
+*authenticator-export*.json
+*otp-export*.json
+*authenticator-export*.csv
+
+# Credenciales
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Archivos temporales
+*.log
+*.tmp
