@@ -1,0 +1,77 @@
+GEN2FA v0.3.0 — integración inicial de la bóveda cifrada
+
+OBJETIVO
+Conectar el núcleo criptográfico v0.2.0 con Wails 3 y la interfaz React.
+Esta versión permite crear una bóveda vacía, guardar la clave de recuperación
+antes de persistirla, desbloquearla con contraseña o recuperación y bloquearla.
+Todavía NO permite añadir, importar ni modificar cuentas TOTP/HOTP.
+
+ARCHIVOS INCLUIDOS
+- main.go
+- vaultservice.go
+- internal/vaultstore/store.go
+- internal/vaultstore/store_test.go
+- internal/vaultstore/permissions_other.go
+- internal/vaultstore/permissions_windows.go
+- frontend/src/App.tsx
+- frontend/public/style.css
+- frontend/index.html
+
+REQUISITOS
+- Wails v3.0.0
+- Go 1.27.3 (o Go 1.26+)
+- La dependencia golang.org/x/crypto v0.62.0 instalada por v0.2.0
+- golang.org/x/sys (necesaria para ACL privadas en Windows; go mod tidy la resolverá)
+
+INSTALACIÓN
+1. Detén `wails3 dev` con Ctrl+C.
+2. Haz una copia completa del proyecto antes de aplicar esta actualización.
+3. Extrae este ZIP desde la raíz de AuthenticatorDesktop, preservando las rutas.
+   Este ZIP reemplaza main.go y frontend/src/App.tsx, entre otros archivos.
+4. Elimina el servicio demo ya no usado:
+      Remove-Item .\greetservice.go
+5. Actualiza dependencias y genera enlaces Wails:
+      go mod tidy
+      wails3 generate bindings -ts
+6. Ejecuta las pruebas:
+      go test ./internal/vaultcrypto ./internal/vaultstore -v
+      go test ./...
+      go vet ./...
+7. Arranca en desarrollo:
+      wails3 dev
+
+RUTA DE ALMACENAMIENTO
+La bóveda se guarda en:
+  %APPDATA%\GEN2FA\vault.g2fa
+En Windows se instala una DACL protegida que concede acceso al usuario actual,
+LocalSystem y Administradores. Los permisos se aplican al directorio y al archivo.
+
+FLUJO DE CREACIÓN
+1. CreateVault deriva las claves y crea el sobre cifrado en memoria.
+2. La clave de recuperación se devuelve a la UI una única vez.
+3. La UI solicita confirmación explícita de que el usuario la guardó.
+4. Solo entonces ConfirmRecoverySaved escribe el sobre cifrado con archivo
+   temporal, sincronización y renombrado.
+5. Después de guardar, la bóveda queda bloqueada y se solicita iniciar sesión.
+
+FLUJO DE ACCESO
+- UnlockWithPassword y UnlockWithRecoveryCode descifran dentro de Go.
+- El contenido en claro nunca se devuelve a React.
+- Lock y ServiceShutdown limpian el buffer de sesión (best-effort en Go).
+
+LÍMITES CONOCIDOS DE ESTA ENTREGA
+- No hay cuentas TOTP/HOTP todavía.
+- No hay copia de seguridad ni restauración todavía.
+- No hay bloqueo automático por inactividad todavía; el cierre de la app limpia
+  la sesión y el botón Bloquear permite hacerlo manualmente.
+- La confirmación de recuperación es una declaración del usuario; la aplicación
+  no puede comprobar que la clave se haya guardado fuera del equipo.
+- La limpieza de memoria en Go es best-effort, no una garantía de borrado físico.
+- La clave de recuperación se muestra en pantalla; evita capturas y portapapeles
+  compartidos. Guárdala fuera del mismo equipo/archivo de bóveda.
+- Antes de usar secretos reales falta una revisión de seguridad independiente,
+  pruebas en Windows real, recuperación con copias del archivo y auditoría ACL.
+
+IMPORTANTE
+No copies todavía semillas reales ni uses GEN2FA como único autenticador.
+Conserva una copia independiente de tus códigos de recuperación de servicios.

@@ -1,0 +1,36 @@
+GEN2FA v0.4.1 — INTEGRACIÓN OTP
+
+IMPORTANTE: esta actualización modifica el código fuente del backend y frontend, pero no sustituye ni elimina la bóveda existente. Mantiene el formato de datos v1 y conserva el acceso por contraseña y recuperación al actualizar cuentas.
+
+1. Cierra wails3 dev y cualquier instancia de GEN2FA.
+2. Haz una copia del archivo cifrado:
+
+   $vault = Join-Path $env:APPDATA 'GEN2FA\vault.g2fa'
+   if (Test-Path $vault) {
+       $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+       Copy-Item $vault "$vault.before-v041-$stamp"
+   }
+
+3. Extrae GEN2FA-v0.4.1-OTP-Integration.zip en la raíz del proyecto AuthenticatorDesktop, conservando las rutas internas.
+4. Ejecuta:
+
+   go mod tidy
+   wails3 generate bindings -ts
+   go test ./...
+   go vet ./...
+   wails3 dev
+
+5. Prueba primero con una semilla de demostración, no con la cuenta más importante.
+6. Comprueba alta TOTP, cierre/reapertura de la aplicación, favorito, eliminar y recuperación de la bóveda.
+7. Después prueba una URI otpauth:// TOTP y un HOTP de prueba.
+
+No cambies go.mod manualmente. El paquete no necesita dependencias nuevas: utiliza x/crypto y x/sys que ya instalaste en el proyecto.
+
+NOTAS DE SEGURIDAD
+- La semilla introducida en el formulario pasa transitoriamente por la memoria del WebView2 para enviarse a Go; no se persiste en almacenamiento web ni se devuelve al frontend después de guardarla.
+- Los códigos OTP sí se envían a React para mostrarlos.
+- HOTP solo avanza al pulsar expresamente “Código utilizado · avanzar contador”.
+- No se ha implementado limpieza automática del portapapeles en esta versión.
+- Conserva la copia de seguridad cifrada del archivo vault.g2fa.
+
+Ver docs/GEN2FA-v0.4.1-OTP-Integration.md para arquitectura, API, compatibilidad y límites conocidos.

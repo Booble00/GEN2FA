@@ -1,0 +1,647 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gen2fa.local/desktop/internal/migration"
+	"gen2fa.local/desktop/internal/otp"
+
+	"github.com/piglig/go-qr/v2"
+)
+
+const (
+	maxQRFiles          = 8
+	maxQRFileBytes      = 12 << 20 // 12 MiB per image
+	maxQRImagePixels    = 24_000_000
+	maxQRImageSide      = 8_000
+	maxQRSymbolsPerFile = 12
+	maxQRItemsPerBatch  = 64
+	qrDecodeTimeout     = 8 * time.Second
+	maxQRPayloadText    = 512 << 10 // Google Authenticator exports can be larger than ordinary otpauth URIs.
+)
+
+// QRImportPreview contains safe display metadata only. It never contains an
+// otpauth URI, Base32 secret, raw QR payload, or full local file path.
+type QRImportPreview struct {
+	ID            string `json:"id"`
+	FileName      string `json:"fileName"`
+	Issuer        string `json:"issuer"`
+	Account       string `json:"account"`
+	Kind          string `json:"kind"`
+	Algorithm     string `json:"algorithm"`
+	Digits        int    `json:"digits"`
+	Period        uint64 `json:"period"`
+	Counter       string `json:"counter"`
+	Status        string `json:"status"` // ready, review, duplicate, invalid, unsupported
+	DuplicateType string `json:"duplicateType"`
+	Message       string `json:"message"`
+}
+
+type qrPendingRef struct {
+	Path       string
+	Symbol     int
+	Entry      int // Account index inside a Google migration protobuf QR; zero for ordinary OTPAuth QR.
+	FileDigest [32]byte
+}
+
+type qrScannedItem struct {
+	preview   QRImportPreview
+	account   *otp.Account
+	ref       qrPendingRef
+	migration *migration.GoogleBatch
+}
+
+// QRImportService uses the native Wails file picker. It keeps only paths,
+// symbol indices and image hashes between preview and confirmation. QR
+// payloads and seeds are decoded again when the user confirms the import.
+type QRImportService struct {
+	mu           sync.Mutex
+	vault        *VaultService
+	selectImages func() ([]string, error)
+	batchID      string
+	pendingRefs  map[string]qrPendingRef
+}
+
+func NewQRImportService(vault *VaultService) *QRImportService {
+	return &QRImportService{vault: vault}
+}
+
+func (s *QRImportService) setImageSelector(selector func() ([]string, error)) {
+	s.mu.Lock()
+	s.selectImages = selector
+	s.mu.Unlock()
+}
+
+// SelectAndPreviewQRImages opens the native multi-file picker and scans up to
+// eight PNG, JPEG or GIF images. A Google migration QR can yield several account
+// previews; multi-part exports are accepted only when every shard is selected.
+func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) {
+	s.vault.mu.Lock()
+	unlockErr := s.vault.requireUnlockedLocked()
+	s.vault.mu.Unlock()
+	if unlockErr != nil {
+		return nil, unlockErr
+	}
+
+	s.mu.Lock()
+	// Starting a new selection invalidates any older preview batch immediately.
+	s.batchID = ""
+	s.pendingRefs = nil
+	selector := s.selectImages
+	s.mu.Unlock()
+	if selector == nil {
+		return nil, errors.New("el selector de archivos todavía no está disponible")
+	}
+
+	paths, err := selector()
+	if err != nil {
+		return nil, fmt.Errorf("no se pudieron seleccionar las imágenes: %w", err)
+	}
+	if len(paths) == 0 {
+		return []QRImportPreview{}, nil
+	}
+	if len(paths) > maxQRFiles {
+		return nil, fmt.Errorf("selecciona como máximo %d imágenes por importación", maxQRFiles)
+	}
+
+	var scanned []qrScannedItem
+	defer func() {
+		for i := range scanned {
+			if scanned[i].account != nil {
+				scanned[i].account.Secret = ""
+			}
+		}
+	}()
+	for _, path := range paths {
+		items, scanErr := scanQRImage(path)
+		if scanErr != nil {
+			scanned = append(scanned, qrScannedItem{preview: QRImportPreview{
+				ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid",
+				Message: safeQRFileError(scanErr),
+			}})
+			continue
+		}
+		scanned = append(scanned, items...)
+		if len(scanned) > maxQRItemsPerBatch {
+			return nil, fmt.Errorf("la selección contiene más de %d resultados; divide la importación en varios grupos", maxQRItemsPerBatch)
+		}
+	}
+	if len(scanned) == 0 {
+		return []QRImportPreview{}, nil
+	}
+	validateGoogleMigrationShards(scanned)
+
+	// Lock order is always vault -> import service when both are needed.
+	s.vault.mu.Lock()
+	defer s.vault.mu.Unlock()
+	if err := s.vault.requireUnlockedLocked(); err != nil {
+		return nil, err
+	}
+	payload, err := decodeVaultPayload(s.vault.sessionPayload)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		for i := range payload.Accounts {
+			payload.Accounts[i].Secret = ""
+		}
+	}()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batchID = randomPreviewID()
+	s.pendingRefs = make(map[string]qrPendingRef)
+
+	var accepted []otp.Account
+	defer func() {
+		for i := range accepted {
+			accepted[i].Secret = ""
+		}
+	}()
+	previews := make([]QRImportPreview, 0, len(scanned))
+	for _, item := range scanned {
+		preview := item.preview
+		if item.account == nil {
+			previews = append(previews, preview)
+			continue
+		}
+		candidate := *item.account
+		assessment := assessImportDuplicates(payload.Accounts, accepted, candidate)
+		preview.Status = assessment.Status
+		preview.DuplicateType = assessment.Type
+		preview.Message = assessment.Message
+		if assessment.Status != "duplicate" {
+			accepted = append(accepted, candidate)
+			s.pendingRefs[preview.ID] = item.ref
+		}
+		// Drop the transient seed reference as soon as the preview is built.
+		candidate.Secret = ""
+		item.account.Secret = ""
+		previews = append(previews, preview)
+	}
+	return previews, nil
+}
+
+// ConfirmQRImport rescans the original selected images, verifies their hashes,
+// imports only selected preview IDs, and commits all selected accounts in one
+// encrypted atomic vault update. Duplicate IDs or changed files fail closed.
+func (s *QRImportService) ConfirmQRImport(ids []string) ([]AccountView, error) {
+	if len(ids) == 0 || len(ids) > maxQRItemsPerBatch {
+		return nil, errors.New("selecciona entre 1 y 64 autenticadores válidos")
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if len(id) != 32 {
+			return nil, errors.New("identificador de vista previa no válido")
+		}
+		if _, ok := seen[id]; ok {
+			return nil, errors.New("la selección contiene elementos repetidos")
+		}
+		seen[id] = struct{}{}
+	}
+
+	s.mu.Lock()
+	batchID := s.batchID
+	refs := make(map[string]qrPendingRef, len(ids))
+	for _, id := range ids {
+		ref, ok := s.pendingRefs[id]
+		if !ok {
+			s.mu.Unlock()
+			return nil, errors.New("la vista previa expiró; vuelve a seleccionar las imágenes")
+		}
+		refs[id] = ref
+	}
+	s.mu.Unlock()
+	if batchID == "" {
+		return nil, errors.New("no hay una importación QR pendiente")
+	}
+
+	// Re-decode outside the vault lock. The selected image must be byte-for-byte
+	// identical to the one reviewed in the preview.
+	accounts := make(map[string]otp.Account, len(ids))
+	defer clearAccountSecrets(accounts)
+	decodedByPath := make(map[string][]qrScannedItem)
+	defer clearDecodedScans(decodedByPath)
+	for id, ref := range refs {
+		items, ok := decodedByPath[ref.Path]
+		if !ok {
+			var err error
+			items, err = scanQRImage(ref.Path)
+			if err != nil {
+				clearDecodedScans(decodedByPath)
+				clearAccountSecrets(accounts)
+				return nil, fmt.Errorf("no se pudo verificar %s: %w", filepath.Base(ref.Path), err)
+			}
+			decodedByPath[ref.Path] = items
+		}
+		var selected *otp.Account
+		for _, item := range items {
+			if item.ref.Symbol == ref.Symbol && item.ref.Entry == ref.Entry && item.ref.FileDigest == ref.FileDigest && item.account != nil {
+				copyAccount := *item.account
+				selected = &copyAccount
+				break
+			}
+		}
+		if selected == nil {
+			clearDecodedScans(decodedByPath)
+			clearAccountSecrets(accounts)
+			return nil, fmt.Errorf("el código QR de %s cambió o ya no se puede leer", filepath.Base(ref.Path))
+		}
+		accounts[id] = *selected
+	}
+	clearDecodedScans(decodedByPath)
+
+	// Lock order is vault -> QR service. Confirm the preview batch is still live.
+	s.vault.mu.Lock()
+	defer s.vault.mu.Unlock()
+	if err := s.vault.requireUnlockedLocked(); err != nil {
+		clearAccountSecrets(accounts)
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.batchID != batchID {
+		clearAccountSecrets(accounts)
+		return nil, errors.New("la vista previa cambió; vuelve a revisar la importación")
+	}
+	for id, ref := range refs {
+		current, ok := s.pendingRefs[id]
+		if !ok || current != ref {
+			clearAccountSecrets(accounts)
+			return nil, errors.New("la vista previa expiró; vuelve a seleccionar las imágenes")
+		}
+	}
+
+	payload, err := decodeVaultPayload(s.vault.sessionPayload)
+	if err != nil {
+		clearAccountSecrets(accounts)
+		return nil, err
+	}
+	defer func() {
+		for i := range payload.Accounts {
+			payload.Accounts[i].Secret = ""
+		}
+	}()
+	if len(payload.Accounts)+len(accounts) > maxAccounts {
+		clearAccountSecrets(accounts)
+		return nil, errors.New("la importación superaría el máximo de autenticadores de la bóveda")
+	}
+
+	newRecords := make([]vaultAccount, 0, len(ids))
+	defer func() {
+		for i := range newRecords {
+			newRecords[i].Secret = ""
+		}
+	}()
+	for _, id := range ids {
+		candidate := accounts[id]
+		if duplicateInVault(payload.Accounts, candidate) {
+			clearAccountSecrets(accounts)
+			return nil, errors.New("una cuenta ya existe en la bóveda; cancela y vuelve a generar la vista previa")
+		}
+		if duplicateInBatchRecords(newRecords, candidate) {
+			clearAccountSecrets(accounts)
+			return nil, errors.New("la selección contiene cuentas duplicadas")
+		}
+		issuer, err := normalizeDisplayField(candidate.Issuer, true)
+		if err != nil {
+			clearAccountSecrets(accounts)
+			return nil, err
+		}
+		accountName, err := normalizeDisplayField(candidate.Account, false)
+		if err != nil {
+			clearAccountSecrets(accounts)
+			return nil, err
+		}
+		secret, err := otp.NormalizeSecret(candidate.Secret)
+		if err != nil {
+			clearAccountSecrets(accounts)
+			return nil, err
+		}
+		options, err := otp.NormalizeOptions(otp.Options{Algorithm: candidate.Algorithm, Digits: candidate.Digits, Period: candidate.Period})
+		if err != nil {
+			clearAccountSecrets(accounts)
+			return nil, err
+		}
+		idBytes := make([]byte, 16)
+		if _, err := rand.Read(idBytes); err != nil {
+			clearAccountSecrets(accounts)
+			return nil, fmt.Errorf("generar identificador de cuenta: %w", err)
+		}
+		record := vaultAccount{
+			ID: hex.EncodeToString(idBytes), Issuer: issuer, Account: accountName,
+			Kind: candidate.Kind, Secret: secret, Algorithm: options.Algorithm,
+			Digits: options.Digits, Period: options.Period, Counter: candidate.Counter,
+			CreatedAt: time.Now().Unix(),
+			SortOrder: nextAccountSortOrder(payload.Accounts) + len(newRecords),
+			Tags:      []string{},
+		}
+		if record.Kind != otp.TOTP && record.Kind != otp.HOTP {
+			clearAccountSecrets(accounts)
+			return nil, errors.New("tipo de autenticador no válido")
+		}
+		newRecords = append(newRecords, record)
+	}
+
+	payload.Accounts = append(payload.Accounts, newRecords...)
+	if err := s.vault.persistPayloadLocked(payload); err != nil {
+		clearAccountSecrets(accounts)
+		return nil, err
+	}
+
+	views := make([]AccountView, 0, len(newRecords))
+	now := time.Now()
+	for _, record := range newRecords {
+		view, viewErr := makeAccountView(record, now)
+		if viewErr != nil {
+			clearAccountSecrets(accounts)
+			return nil, viewErr
+		}
+		views = append(views, view)
+	}
+	clearAccountSecrets(accounts)
+	for i := range newRecords {
+		newRecords[i].Secret = ""
+	}
+	s.batchID = ""
+	s.pendingRefs = nil
+	return views, nil
+}
+
+// CancelQRImport discards the pending image references and preview state.
+func (s *QRImportService) CancelQRImport() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batchID = ""
+	s.pendingRefs = nil
+	return nil
+}
+
+// ServiceShutdown releases any pending image references when Wails exits.
+func (s *QRImportService) ServiceShutdown() error {
+	return s.CancelQRImport()
+}
+
+func scanQRImage(path string) ([]qrScannedItem, error) {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif":
+	default:
+		return nil, errors.New("formato no compatible; utiliza PNG, JPG o GIF")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, errors.New("no se pudo abrir la imagen seleccionada")
+	}
+	if !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxQRFileBytes {
+		return nil, errors.New("la imagen está vacía, no es un archivo normal o supera 12 MiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("no se pudo leer la imagen seleccionada")
+	}
+	openedInfo, statErr := file.Stat()
+	if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		_ = file.Close()
+		return nil, errors.New("el archivo seleccionado cambió durante la apertura")
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maxQRFileBytes+1))
+	defer wipeBytes(data)
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxQRFileBytes {
+		return nil, errors.New("no se pudo leer la imagen dentro del límite permitido")
+	}
+	digest := sha256.Sum256(data)
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("el archivo no contiene una imagen válida")
+	}
+	if format != "png" && format != "jpeg" && format != "gif" {
+		return nil, errors.New("formato de imagen no compatible")
+	}
+	if config.Width < 1 || config.Height < 1 || config.Width > maxQRImageSide || config.Height > maxQRImageSide || int64(config.Width)*int64(config.Height) > maxQRImagePixels {
+		return nil, errors.New("las dimensiones de la imagen superan el límite permitido")
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("no se pudo decodificar la imagen")
+	}
+	defer wipeQRImage(img)
+	ctx, cancel := context.WithTimeout(context.Background(), qrDecodeTimeout)
+	defer cancel()
+	results, decodeErr := qr.DecodeAllContext(ctx, img, qr.WithMaxSymbols(maxQRSymbolsPerFile))
+	if decodeErr != nil && len(results) == 0 {
+		return nil, errors.New("no se encontró ningún código QR legible")
+	}
+	items := make([]qrScannedItem, 0, len(results)+1)
+	for index, result := range results {
+		preview := QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: "El QR no contiene una cuenta TOTP/HOTP compatible."}
+		ref := qrPendingRef{Path: path, Symbol: index, FileDigest: digest}
+		decodedText := strings.TrimSpace(result.Text)
+		if len(decodedText) > maxQRPayloadText {
+			preview.Message = "El contenido del QR supera el tamaño permitido."
+			items = append(items, qrScannedItem{preview: preview, ref: ref})
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(decodedText), "otpauth-migration://") {
+			googleExport, migrationErr := migration.ParseGoogleMigrationURI(decodedText)
+			if migrationErr != nil {
+				if errors.Is(migrationErr, migration.ErrUnsupportedGoogle) {
+					preview.Status = "unsupported"
+					preview.Message = "La exportación de Google utiliza un algoritmo, tipo o versión que GEN2FA todavía no admite."
+				} else {
+					preview.Message = "No se pudo interpretar el QR de migración de Google Authenticator."
+				}
+				items = append(items, qrScannedItem{preview: preview, ref: ref})
+				continue
+			}
+			for entryIndex := range googleExport.Accounts {
+				account := googleExport.Accounts[entryIndex]
+				entryPreview := QRImportPreview{
+					ID: randomPreviewID(), FileName: filepath.Base(path),
+					Issuer: account.Issuer, Account: account.Account,
+					Kind: string(account.Kind), Algorithm: string(account.Algorithm),
+					Digits: account.Digits, Period: account.Period,
+					Counter: fmt.Sprint(account.Counter), Status: "invalid",
+					Message: "Cuenta de Google Authenticator válida; se comprobarán duplicados.",
+				}
+				entryRef := ref
+				entryRef.Entry = entryIndex
+				batch := googleExport.Batch
+				items = append(items, qrScannedItem{preview: entryPreview, account: &account, ref: entryRef, migration: &batch})
+				googleExport.Accounts[entryIndex].Secret = ""
+			}
+			continue
+		}
+		account, parseErr := otp.ParseOTPAuthURI(decodedText)
+		if parseErr != nil {
+			items = append(items, qrScannedItem{preview: preview, ref: ref})
+			continue
+		}
+		preview.Issuer = account.Issuer
+		preview.Account = account.Account
+		preview.Kind = string(account.Kind)
+		preview.Algorithm = string(account.Algorithm)
+		preview.Digits = account.Digits
+		preview.Period = account.Period
+		preview.Counter = fmt.Sprint(account.Counter)
+		items = append(items, qrScannedItem{preview: preview, account: &account, ref: ref})
+	}
+	if len(results) == 0 {
+		items = append(items, qrScannedItem{preview: QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: "No se encontró ningún código QR legible."}})
+	}
+	if decodeErr != nil {
+		message := "La lectura de la imagen quedó incompleta; solo se mostrarán los códigos que pudieron leerse."
+		if errors.Is(decodeErr, context.DeadlineExceeded) {
+			message = "Se alcanzó el límite de tiempo de lectura; solo se mostrarán los códigos encontrados antes del límite."
+		}
+		items = append(items, qrScannedItem{preview: QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: message}})
+	}
+	return items, nil
+}
+
+// wipeQRImage releases common standard-library decoder buffers on a best-effort
+// basis. Go's image decoders and QR decoder may have made other internal copies.
+func wipeQRImage(img image.Image) {
+	switch value := img.(type) {
+	case *image.RGBA:
+		wipeBytes(value.Pix)
+	case *image.NRGBA:
+		wipeBytes(value.Pix)
+	case *image.RGBA64:
+		wipeBytes(value.Pix)
+	case *image.NRGBA64:
+		wipeBytes(value.Pix)
+	case *image.Alpha:
+		wipeBytes(value.Pix)
+	case *image.Alpha16:
+		wipeBytes(value.Pix)
+	case *image.Gray:
+		wipeBytes(value.Pix)
+	case *image.Gray16:
+		wipeBytes(value.Pix)
+	case *image.CMYK:
+		wipeBytes(value.Pix)
+	case *image.YCbCr:
+		wipeBytes(value.Y)
+		wipeBytes(value.Cb)
+		wipeBytes(value.Cr)
+	case *image.Paletted:
+		wipeBytes(value.Pix)
+	}
+}
+
+// validateGoogleMigrationShards prevents importing a partial Google Authenticator
+// export. Every account in a migration QR shares the same shard metadata, so
+// shard counts are deduplicated by batch index rather than by account count.
+func validateGoogleMigrationShards(items []qrScannedItem) {
+	type shardGroup struct {
+		size    int32
+		indexes map[int32][32]byte
+		rows    []int
+		invalid bool
+	}
+	groups := make(map[int32]*shardGroup)
+	for index := range items {
+		meta := items[index].migration
+		if meta == nil || meta.Size <= 1 {
+			continue
+		}
+		group := groups[meta.ID]
+		if group == nil {
+			group = &shardGroup{size: meta.Size, indexes: make(map[int32][32]byte)}
+			groups[meta.ID] = group
+		}
+		group.rows = append(group.rows, index)
+		if group.size != meta.Size {
+			group.invalid = true
+			continue
+		}
+		if previous, exists := group.indexes[meta.Index]; exists {
+			if previous != meta.Digest {
+				group.invalid = true
+			}
+		} else {
+			group.indexes[meta.Index] = meta.Digest
+		}
+	}
+
+	for _, group := range groups {
+		missing := group.size - int32(len(group.indexes))
+		message := ""
+		status := ""
+		switch {
+		case group.invalid:
+			status = "invalid"
+			message = "La exportación de Google contiene partes contradictorias; vuelve a seleccionar los QR originales."
+		case missing > 0:
+			status = "unsupported"
+			message = fmt.Sprintf("Faltan %d de %d partes de la exportación de Google Authenticator. Selecciona todos los QR antes de importar.", missing, group.size)
+		default:
+			continue
+		}
+		for _, row := range group.rows {
+			items[row].preview.Status = status
+			items[row].preview.Message = message
+			if items[row].account != nil {
+				items[row].account.Secret = ""
+				items[row].account = nil
+			}
+			items[row].migration = nil
+		}
+	}
+}
+
+func randomPreviewID() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return hex.EncodeToString(raw[:])
+	}
+	// Preview IDs are opaque, short-lived UI selectors rather than credentials.
+	// Keep their required 32-hex-character shape even if the OS RNG errors.
+	fallback := sha256.Sum256([]byte(fmt.Sprintf("GEN2FA-preview-%d", time.Now().UnixNano())))
+	return hex.EncodeToString(fallback[:16])
+}
+
+func safeQRFileError(err error) string {
+	if err == nil {
+		return "No se pudo procesar la imagen."
+	}
+	return err.Error()
+}
+
+func clearDecodedScans(scans map[string][]qrScannedItem) {
+	for path, items := range scans {
+		for i := range items {
+			if items[i].account != nil {
+				items[i].account.Secret = ""
+			}
+			items[i].preview = QRImportPreview{}
+		}
+		delete(scans, path)
+	}
+}
+
+func clearAccountSecrets(accounts map[string]otp.Account) {
+	for id, account := range accounts {
+		account.Secret = ""
+		accounts[id] = account
+		delete(accounts, id)
+	}
+}
