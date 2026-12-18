@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=GEN2FA
+Comment=Secure Desktop Two-Factor Authenticator
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/GEN2FA %u
+Terminal=false
+Type=Application
+Icon=GEN2FA
+Categories=Utility;
+StartupWMClass=GEN2FA
+
+ 
