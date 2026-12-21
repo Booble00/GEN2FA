@@ -22,6 +22,7 @@ const (
 	maxGoogleAccounts     = 64
 	maxGoogleBatchSize    = 128
 	maxGoogleTextBytes    = 512
+	maxGoogleInt32        = uint64(1<<31 - 1)
 )
 
 var (
@@ -146,6 +147,9 @@ func parseGooglePayload(data []byte) (GoogleMigration, error) {
 			if readErr != nil {
 				return fail(fmt.Errorf("%w: truncated batch metadata", ErrInvalidGoogleMigration))
 			}
+			if value > maxGoogleInt32 {
+				return fail(fmt.Errorf("%w: batch metadata exceeds supported range", ErrInvalidGoogleMigration))
+			}
 			intValue := int32(value)
 			switch field {
 			case 2:
@@ -243,6 +247,9 @@ func parseGoogleOTPParameters(data []byte) (otp.Account, error) {
 			value, readErr := readVarint(data, &offset)
 			if readErr != nil {
 				return result, fmt.Errorf("%w: truncated account parameter", ErrInvalidGoogleMigration)
+			}
+			if field >= 4 && field <= 6 && value > maxGoogleInt32 {
+				return result, fmt.Errorf("%w: account parameter exceeds supported range", ErrInvalidGoogleMigration)
 			}
 			switch field {
 			case 4:

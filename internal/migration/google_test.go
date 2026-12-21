@@ -212,3 +212,72 @@ func TestParseGoogleMigrationAcceptsPlusInBase64Query(t *testing.T) {
 		t.Fatalf("ParseGoogleMigrationURI with plus sign: %v", err)
 	}
 }
+
+func TestParseGoogleMigrationRejectsInt32Overflow(t *testing.T) {
+	overflow := (uint64(1) << 32) + 1
+	secret := []byte("0123456789abcdef0123")
+
+	tests := []struct {
+		name    string
+		version uint64
+		size    uint64
+		index   uint64
+		batchID uint64
+	}{
+		{"version overflow", overflow, 1, 0, 1},
+		{"batch size overflow", 1, overflow, 0, 1},
+		{"batch index overflow", 1, 1, overflow, 1},
+		{"batch ID overflow", 1, 1, 0, overflow},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			account := testGoogleAccount(
+				"Example:alice", "Example",
+				1, 1, 2, secret, 0,
+			)
+
+			payload := testGooglePayload(
+				[][]byte{account},
+				tc.version, tc.size, tc.index, tc.batchID,
+			)
+
+			if _, err := ParseGoogleMigrationURI(testGoogleURI(payload)); err == nil {
+				t.Fatal("expected int32 overflow to be rejected")
+			}
+		})
+	}
+}
+
+func TestParseGoogleMigrationRejectsOTPEnumInt32Overflow(t *testing.T) {
+	overflow := (uint64(1) << 32) + 1
+
+	tests := []struct {
+		name      string
+		algorithm uint64
+		digits    uint64
+		kind      uint64
+	}{
+		{"algorithm overflow", overflow, 1, 2},
+		{"digits overflow", 1, overflow, 2},
+		{"kind overflow", 1, 1, overflow},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			account := testGoogleAccount(
+				"Example:alice", "Example",
+				tc.algorithm, tc.digits, tc.kind,
+				[]byte("0123456789abcdef0123"), 0,
+			)
+
+			payload := testGooglePayload(
+				[][]byte{account}, 1, 1, 0, 1,
+			)
+
+			if _, err := ParseGoogleMigrationURI(testGoogleURI(payload)); err == nil {
+				t.Fatal("expected OTP enum overflow to be rejected")
+			}
+		})
+	}
+}

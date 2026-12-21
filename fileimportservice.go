@@ -113,25 +113,44 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 	for _, path := range paths {
 		data, digest, readErr := readMigrationFile(path)
 		if readErr != nil {
+			previewID, idErr := randomPreviewID()
+			if idErr != nil {
+				return nil, idErr
+			}
 			scanned = append(scanned, scannedRow{preview: FileImportPreview{
-				ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid",
+				ID: previewID, FileName: filepath.Base(path), Status: "invalid",
 				Message: safeMigrationFileError(readErr),
 			}})
 			continue
 		}
 		candidates, parseErr := migration.ParseAuthenticatorFile(filepath.Base(path), data)
 		wipeBytes(data)
+		defer func(rows []migration.FileCandidate) {
+			for i := range rows {
+				if rows[i].Account != nil {
+					rows[i].Account.Secret = ""
+				}
+			}
+		}(candidates)
 		if parseErr != nil {
 			status, message := importErrorPreview(parseErr)
+			previewID, idErr := randomPreviewID()
+			if idErr != nil {
+				return nil, idErr
+			}
 			scanned = append(scanned, scannedRow{preview: FileImportPreview{
-				ID: randomPreviewID(), FileName: filepath.Base(path), Status: status, Message: message,
+				ID: previewID, FileName: filepath.Base(path), Status: status, Message: message,
 			}})
 			continue
 		}
 		for index := range candidates {
 			candidate := &candidates[index]
+			previewID, idErr := randomPreviewID()
+			if idErr != nil {
+				return nil, idErr
+			}
 			preview := FileImportPreview{
-				ID: randomPreviewID(), FileName: filepath.Base(path), Format: candidate.Format,
+				ID: previewID, FileName: filepath.Base(path), Format: candidate.Format,
 				Issuer: candidate.Issuer, Account: candidate.Name, Kind: candidate.Kind,
 				Algorithm: candidate.Algo, Digits: candidate.Digits, Period: candidate.Period,
 				Counter: fmt.Sprint(candidate.Counter), Status: candidate.Status, Message: candidate.Message,
@@ -164,9 +183,14 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 		}
 	}()
 
+	batchID, idErr := randomPreviewID()
+	if idErr != nil {
+		return nil, idErr
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.batchID = randomPreviewID()
+	s.batchID = batchID
 	s.pendingRefs = make(map[string]fileImportRef)
 	accepted := make([]otp.Account, 0, len(scanned))
 	defer func() {
@@ -302,6 +326,8 @@ func (s *FileImportService) ConfirmImport(ids []string) ([]AccountView, error) {
 			newRecords[i].Secret = ""
 		}
 	}()
+	views := make([]AccountView, 0, len(ids))
+	now := time.Now()
 	for _, id := range ids {
 		candidate := accounts[id]
 		if duplicateInVault(payload.Accounts, candidate) || duplicateInBatchRecords(newRecords, candidate) {
@@ -337,29 +363,20 @@ func (s *FileImportService) ConfirmImport(ids []string) ([]AccountView, error) {
 		if record.Kind != otp.TOTP && record.Kind != otp.HOTP {
 			return nil, errors.New("tipo de autenticador no válido")
 		}
-		if _, err := makeAccountView(record, time.Now()); err != nil {
+		// Build each frontend view exactly once, before changing the encrypted vault.
+		// Any view-construction error must abort the import before persistence.
+		view, err := makeAccountView(record, now)
+		if err != nil {
 			return nil, err
 		}
+		views = append(views, view)
 		newRecords = append(newRecords, record)
 	}
 	payload.Accounts = append(payload.Accounts, newRecords...)
 	if err := s.vault.persistPayloadLocked(payload); err != nil {
 		return nil, err
 	}
-	views := make([]AccountView, 0, len(newRecords))
-	now := time.Now()
-	for _, record := range newRecords {
-		view, err := makeAccountView(record, now)
-		if err != nil {
-			return nil, err
-		}
-		views = append(views, view)
-	}
-	for id, account := range accounts {
-		account.Secret = ""
-		accounts[id] = account
-		delete(accounts, id)
-	}
+	clearAccountSecrets(accounts)
 	s.batchID = ""
 	s.pendingRefs = nil
 	return views, nil

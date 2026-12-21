@@ -972,7 +972,7 @@ function SecurityCenter({ vaultUnlocked, onChangePassword }: {
   return <section className="security-center">
     <div className="security-center-intro content-card">
       <div className="feature-icon"><Icon name="shieldCheck" size={30}/></div>
-      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.6.0</div>
+      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.8.0</div>
       <h2>Tu bóveda, bajo control.</h2>
       <p>Configura cómo se bloquea la sesión y cuánto tiempo permanece un código OTP en el portapapeles. Las preferencias no contienen semillas ni contraseñas.</p>
       <div className="security-session-status">

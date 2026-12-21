@@ -131,8 +131,12 @@ func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) 
 	for _, path := range paths {
 		items, scanErr := scanQRImage(path)
 		if scanErr != nil {
+			previewID, idErr := randomPreviewID()
+			if idErr != nil {
+				return nil, idErr
+			}
 			scanned = append(scanned, qrScannedItem{preview: QRImportPreview{
-				ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid",
+				ID: previewID, FileName: filepath.Base(path), Status: "invalid",
 				Message: safeQRFileError(scanErr),
 			}})
 			continue
@@ -163,9 +167,14 @@ func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) 
 		}
 	}()
 
+	batchID, idErr := randomPreviewID()
+	if idErr != nil {
+		return nil, idErr
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.batchID = randomPreviewID()
+	s.batchID = batchID
 	s.pendingRefs = make(map[string]qrPendingRef)
 
 	var accepted []otp.Account
@@ -359,12 +368,8 @@ func (s *QRImportService) ConfirmQRImport(ids []string) ([]AccountView, error) {
 		newRecords = append(newRecords, record)
 	}
 
-	payload.Accounts = append(payload.Accounts, newRecords...)
-	if err := s.vault.persistPayloadLocked(payload); err != nil {
-		clearAccountSecrets(accounts)
-		return nil, err
-	}
-
+	// Build every frontend view before changing the encrypted vault. If view
+	// construction fails, the operation must fail before any account is saved.
 	views := make([]AccountView, 0, len(newRecords))
 	now := time.Now()
 	for _, record := range newRecords {
@@ -374,6 +379,12 @@ func (s *QRImportService) ConfirmQRImport(ids []string) ([]AccountView, error) {
 			return nil, viewErr
 		}
 		views = append(views, view)
+	}
+
+	payload.Accounts = append(payload.Accounts, newRecords...)
+	if err := s.vault.persistPayloadLocked(payload); err != nil {
+		clearAccountSecrets(accounts)
+		return nil, err
 	}
 	clearAccountSecrets(accounts)
 	for i := range newRecords {
@@ -398,7 +409,7 @@ func (s *QRImportService) ServiceShutdown() error {
 	return s.CancelQRImport()
 }
 
-func scanQRImage(path string) ([]qrScannedItem, error) {
+func scanQRImage(path string) (items []qrScannedItem, retErr error) {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".gif":
@@ -446,12 +457,28 @@ func scanQRImage(path string) ([]qrScannedItem, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), qrDecodeTimeout)
 	defer cancel()
 	results, decodeErr := qr.DecodeAllContext(ctx, img, qr.WithMaxSymbols(maxQRSymbolsPerFile))
-	if decodeErr != nil && len(results) == 0 {
-		return nil, errors.New("no se encontró ningún código QR legible")
+	if decodeErr != nil {
+		// Never use partial decoder output. A timeout, symbol-limit error, or any
+		// other decode failure invalidates the entire image scan.
+		return nil, qrDecodeFailure(len(results), decodeErr)
 	}
-	items := make([]qrScannedItem, 0, len(results)+1)
+	items = make([]qrScannedItem, 0, len(results)+1)
+
+	defer func() {
+		if retErr != nil {
+			for i := range items {
+				if items[i].account != nil {
+					items[i].account.Secret = ""
+				}
+			}
+		}
+	}()
 	for index, result := range results {
-		preview := QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: "El QR no contiene una cuenta TOTP/HOTP compatible."}
+		previewID, idErr := randomPreviewID()
+		if idErr != nil {
+			return nil, idErr
+		}
+		preview := QRImportPreview{ID: previewID, FileName: filepath.Base(path), Status: "invalid", Message: "El QR no contiene una cuenta TOTP/HOTP compatible."}
 		ref := qrPendingRef{Path: path, Symbol: index, FileDigest: digest}
 		decodedText := strings.TrimSpace(result.Text)
 		if len(decodedText) > maxQRPayloadText {
@@ -471,10 +498,19 @@ func scanQRImage(path string) ([]qrScannedItem, error) {
 				items = append(items, qrScannedItem{preview: preview, ref: ref})
 				continue
 			}
+			defer func() {
+				for i := range googleExport.Accounts {
+					googleExport.Accounts[i].Secret = ""
+				}
+			}()
 			for entryIndex := range googleExport.Accounts {
+				entryPreviewID, idErr := randomPreviewID()
+				if idErr != nil {
+					return nil, idErr
+				}
 				account := googleExport.Accounts[entryIndex]
 				entryPreview := QRImportPreview{
-					ID: randomPreviewID(), FileName: filepath.Base(path),
+					ID: entryPreviewID, FileName: filepath.Base(path),
 					Issuer: account.Issuer, Account: account.Account,
 					Kind: string(account.Kind), Algorithm: string(account.Algorithm),
 					Digits: account.Digits, Period: account.Period,
@@ -504,16 +540,28 @@ func scanQRImage(path string) ([]qrScannedItem, error) {
 		items = append(items, qrScannedItem{preview: preview, account: &account, ref: ref})
 	}
 	if len(results) == 0 {
-		items = append(items, qrScannedItem{preview: QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: "No se encontró ningún código QR legible."}})
-	}
-	if decodeErr != nil {
-		message := "La lectura de la imagen quedó incompleta; solo se mostrarán los códigos que pudieron leerse."
-		if errors.Is(decodeErr, context.DeadlineExceeded) {
-			message = "Se alcanzó el límite de tiempo de lectura; solo se mostrarán los códigos encontrados antes del límite."
+		previewID, idErr := randomPreviewID()
+		if idErr != nil {
+			return nil, idErr
 		}
-		items = append(items, qrScannedItem{preview: QRImportPreview{ID: randomPreviewID(), FileName: filepath.Base(path), Status: "invalid", Message: message}})
+		items = append(items, qrScannedItem{preview: QRImportPreview{ID: previewID, FileName: filepath.Base(path), Status: "invalid", Message: "No se encontró ningún código QR legible."}})
 	}
 	return items, nil
+}
+
+// qrDecodeFailure rejects every decoder error, even when the QR library also
+// returned one or more symbols. Partial results are never safe to import.
+func qrDecodeFailure(resultCount int, decodeErr error) error {
+	if decodeErr == nil {
+		return nil
+	}
+	if errors.Is(decodeErr, context.DeadlineExceeded) {
+		return errors.New("se alcanzó el límite de tiempo de lectura; no se importará ningún código de esta imagen")
+	}
+	if resultCount > 0 {
+		return errors.New("la lectura de la imagen quedó incompleta; por seguridad no se importará ningún código de esta imagen")
+	}
+	return errors.New("no se pudo completar la lectura de la imagen; no se importará ningún código")
 }
 
 // wipeQRImage releases common standard-library decoder buffers on a best-effort
@@ -608,15 +656,16 @@ func validateGoogleMigrationShards(items []qrScannedItem) {
 	}
 }
 
-func randomPreviewID() string {
+func randomPreviewID() (string, error) {
+	return randomPreviewIDFrom(rand.Reader)
+}
+
+func randomPreviewIDFrom(reader io.Reader) (string, error) {
 	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err == nil {
-		return hex.EncodeToString(raw[:])
+	if _, err := io.ReadFull(reader, raw[:]); err != nil {
+		return "", fmt.Errorf("generar identificador de previsualización: %w", err)
 	}
-	// Preview IDs are opaque, short-lived UI selectors rather than credentials.
-	// Keep their required 32-hex-character shape even if the OS RNG errors.
-	fallback := sha256.Sum256([]byte(fmt.Sprintf("GEN2FA-preview-%d", time.Now().UnixNano())))
-	return hex.EncodeToString(fallback[:16])
+	return hex.EncodeToString(raw[:]), nil
 }
 
 func safeQRFileError(err error) string {

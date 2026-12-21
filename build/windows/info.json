@@ -1,15 +1,15 @@
 {
-  "fixed": {
-    "file_version": "0.8.0"
-  },
-  "info": {
-    "0409": {
-      "ProductVersion": "0.8.0",
-      "CompanyName": "GEN2FA",
-      "FileDescription": "Secure Desktop Two-Factor Authenticator",
-      "LegalCopyright": "© 2026 GEN2FA",
-      "ProductName": "GEN2FA",
-      "Comments": "Local two-factor authenticator with encrypted vault and secure backup recovery"
-    }
-  }
+	"fixed": {
+		"file_version": "0.8.0"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "0.8.0",
+			"CompanyName": "GEN2FA",
+			"FileDescription": "Secure Desktop Two-Factor Authenticator",
+			"LegalCopyright": "© 2026 GEN2FA",
+			"ProductName": "GEN2FA",
+			"Comments": "Local two-factor authenticator with encrypted vault and secure backup recovery"
+		}
+	}
 }
