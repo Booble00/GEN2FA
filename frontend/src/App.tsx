@@ -416,8 +416,8 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-lockup">
-          <div className="brand-symbol"><Icon name="fingerprint" size={23} strokeWidth={1.7}/></div>
-          <div className="brand-copy"><span className="brand-name">GEN<span>2</span>FA</span><span className="brand-caption">AUTHENTICATOR DESKTOP</span></div>
+          <div className="brand-symbol"><img className="brand-logo" src="/GEN2FA-icon-1024.png" alt="" draggable={false}/></div>
+          <div className="brand-copy"><span className="brand-name">GEN<span>2FA</span></span><span className="brand-caption">AUTHENTICATOR DESKTOP</span></div>
         </div>
 
         <div className="workspace-switcher">
@@ -1253,7 +1253,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) void close() }}>
     <section className="modal-card vault-modal" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
       <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar"><Icon name="x" size={19}/></button>
-      <div className="modal-icon"><Icon name="shieldCheck" size={25}/></div>
+      <div className="vault-brand-lockup"><img className="vault-brand-logo" src="/GEN2FA-icon-1024.png" alt="GEN2FA" draggable={false}/><div className="vault-brand-copy"><span className="vault-brand-name"><strong>GEN</strong><span>2FA</span></span><span className="vault-brand-caption">SECURE AUTHENTICATOR</span></div></div>
       <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.9.0</div>
 
       {step === 'loading' && <><h2 id="vault-dialog-title">Comprobando almacenamiento</h2><p className="modal-body">Consultando el estado local de la bóveda...</p></>}

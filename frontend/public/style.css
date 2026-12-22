@@ -369,3 +369,323 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-select-check input{width:14px;height:14px;margin:0;accent-color:#9187ff;cursor:pointer}
 .account-card-selected{border-color:rgba(145,137,255,.58)!important;background:linear-gradient(145deg,rgba(46,39,92,.42),rgba(13,22,39,.8));box-shadow:0 0 0 1px rgba(145,137,255,.12),0 8px 24px rgba(0,0,0,.13)}
 @media(max-width:640px){.bulk-selection-toolbar{margin-right:12px;margin-left:12px;padding:8px}.bulk-selection-count{width:100%;margin:2px 0}.bulk-action,.bulk-select-visible,.bulk-clear-action{font-size:9px;padding:0 7px}}
+
+
+/* ==========================================================
+   GEN2FA OFFICIAL BRAND IDENTITY — v0.9.0
+   Official palette: Electric Blue / Cyan / Silver / Navy
+   ========================================================== */
+
+:root {
+  --accent: #0065DF;
+  --accent-2: #4FE8FC;
+  --brand-blue: #0065DF;
+  --brand-cyan: #4FE8FC;
+  --brand-silver: #E2F5FE;
+  --brand-navy: #021931;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline-color: rgba(79, 232, 252, .9);
+}
+
+.app-shell {
+  background:
+    radial-gradient(ellipse at 75% -20%, rgba(0, 101, 223, .16), transparent 42%),
+    var(--bg);
+}
+
+.sidebar {
+  background: linear-gradient(180deg, #071b32 0%, #061426 100%);
+}
+
+.brand-lockup {
+  height: 49px;
+  gap: 10px;
+}
+
+.brand-symbol {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.brand-logo {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 10px rgba(0, 101, 223, .24));
+}
+
+.brand-name {
+  color: var(--brand-silver);
+}
+
+.brand-name span {
+  color: var(--brand-cyan);
+}
+
+.brand-caption {
+  color: rgba(79, 232, 252, .68);
+}
+
+.workspace-icon {
+  color: var(--brand-cyan);
+  background: rgba(0, 101, 223, .18);
+}
+
+.nav-item.active {
+  color: var(--brand-cyan);
+  border-color: rgba(79, 232, 252, .18);
+  background: linear-gradient(
+    90deg,
+    rgba(0, 101, 223, .20),
+    rgba(0, 101, 223, .055)
+  );
+  box-shadow: inset 2px 0 var(--brand-cyan);
+}
+
+.profile-avatar,
+.top-avatar {
+  color: var(--brand-silver);
+  border-color: rgba(79, 232, 252, .28);
+  background: linear-gradient(145deg, #06345c, #10243b);
+}
+
+.notification-button i {
+  background: var(--brand-cyan);
+  box-shadow: 0 0 8px rgba(79, 232, 252, .55);
+}
+
+.eyebrow,
+.feature-kicker {
+  color: var(--brand-cyan);
+}
+
+.button-primary {
+  color: #ffffff;
+  background: linear-gradient(120deg, #0065DF, #087FCB);
+  border-color: rgba(79, 232, 252, .25);
+  box-shadow: 0 5px 18px rgba(0, 101, 223, .23);
+}
+
+.button-primary:hover {
+  background: linear-gradient(120deg, #0878F2, #0B9BC8);
+  box-shadow: 0 7px 22px rgba(0, 101, 223, .32);
+}
+
+.button-light {
+  color: var(--brand-navy);
+  background: var(--brand-silver);
+}
+
+.welcome-panel {
+  border-color: rgba(79, 232, 252, .23);
+  background: linear-gradient(
+    105deg,
+    #021931 0%,
+    #062b4d 54%,
+    #03466a 100%
+  );
+}
+
+.welcome-kicker {
+  color: var(--brand-cyan);
+}
+
+.welcome-kicker-dot {
+  background: var(--brand-cyan);
+  box-shadow: 0 0 10px rgba(79, 232, 252, .65);
+}
+
+.welcome-content h2 {
+  color: var(--brand-silver);
+}
+
+.welcome-content h2 span {
+  color: var(--brand-cyan);
+}
+
+.art-glow {
+  background: rgba(0, 101, 223, .25);
+}
+
+.art-orbit {
+  border-color: rgba(79, 232, 252, .23);
+}
+
+.art-shield {
+  color: var(--brand-silver);
+  border-color: rgba(79, 232, 252, .4);
+  background: linear-gradient(
+    145deg,
+    rgba(0, 101, 223, .32),
+    rgba(2, 25, 49, .8)
+  );
+}
+
+.art-chip {
+  color: var(--brand-silver);
+  border-color: rgba(79, 232, 252, .25);
+  background: rgba(2, 25, 49, .88);
+}
+
+.stat-icon.violet {
+  color: var(--brand-cyan);
+  background: rgba(0, 101, 223, .14);
+  border-color: rgba(79, 232, 252, .16);
+}
+
+.text-button,
+.security-link {
+  color: var(--brand-cyan);
+}
+
+.text-button:hover,
+.security-link:hover {
+  color: var(--brand-silver);
+}
+
+.empty-icon {
+  color: var(--brand-cyan);
+  border-color: rgba(79, 232, 252, .2);
+  background: radial-gradient(
+    circle at 30% 20%,
+    rgba(0, 101, 223, .24),
+    rgba(0, 101, 223, .055)
+  );
+}
+
+.progress-ring {
+  background: conic-gradient(var(--brand-cyan) 0deg, #2c3550 0deg);
+}
+
+.progress-ring span {
+  color: var(--brand-silver);
+}
+
+.progress-track span {
+  background: linear-gradient(90deg, var(--brand-blue), var(--brand-cyan));
+}
+
+.modal-card {
+  border-color: rgba(79, 232, 252, .22);
+  background: linear-gradient(145deg, #0b2744, #08182b);
+}
+
+.modal-icon {
+  color: var(--brand-cyan);
+  border-color: rgba(79, 232, 252, .2);
+  background: rgba(0, 101, 223, .16);
+}
+
+.vault-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0 0 19px;
+  padding: 0 0 17px;
+  border-bottom: 1px solid rgba(79, 232, 252, .16);
+}
+
+.vault-brand-logo {
+  display: block;
+  width: 62px;
+  height: 62px;
+  flex: 0 0 62px;
+  object-fit: contain;
+  border: 1px solid rgba(79, 232, 252, .2);
+  border-radius: 12px;
+  background: var(--brand-navy);
+  box-shadow: 0 5px 20px rgba(0, 101, 223, .2);
+}
+
+.vault-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vault-brand-name {
+  display: flex;
+  gap: 5px;
+  font-size: 20px;
+  font-weight: 780;
+  letter-spacing: .06em;
+}
+
+.vault-brand-name strong {
+  color: var(--brand-silver);
+}
+
+.vault-brand-name span {
+  color: var(--brand-cyan);
+}
+
+.vault-brand-caption {
+  color: rgba(79, 232, 252, .7);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: .15em;
+}
+
+.vault-input:focus {
+  border-color: rgba(79, 232, 252, .75);
+  box-shadow: 0 0 0 3px rgba(0, 101, 223, .16);
+}
+
+.recovery-code-box {
+  border-color: rgba(79, 232, 252, .27);
+  background: rgba(2, 25, 49, .75);
+}
+
+.recovery-code-box code {
+  color: var(--brand-silver);
+}
+
+.vault-check input,
+.security-toggle-row input {
+  accent-color: var(--brand-cyan);
+}
+
+.vault-text-action {
+  color: var(--brand-cyan);
+}
+
+.vault-text-action:hover {
+  color: var(--brand-silver);
+}
+
+.account-service-mark {
+  color: var(--brand-cyan);
+  border-color: rgba(79, 232, 252, .22);
+  background: rgba(0, 101, 223, .14);
+}
+
+.account-code {
+  color: var(--brand-silver);
+  letter-spacing: .12em;
+  text-shadow: 0 0 18px rgba(79, 232, 252, .12);
+}
+
+.otp-progress span {
+  background: linear-gradient(90deg, var(--brand-blue), var(--brand-cyan));
+}
+
+.hotp-advance {
+  color: var(--brand-cyan);
+  border-color: rgba(79, 232, 252, .2);
+  background: rgba(0, 101, 223, .09);
+}
+
+.hotp-advance:hover {
+  background: rgba(0, 101, 223, .19);
+}
