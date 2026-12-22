@@ -3,12 +3,14 @@
 
 import * as BackupService from "./backupservice.js";
 import * as FileImportService from "./fileimportservice.js";
+import * as QRExportService from "./qrexportservice.js";
 import * as QRImportService from "./qrimportservice.js";
 import * as SecurityService from "./securityservice.js";
 import * as VaultService from "./vaultservice.js";
 export {
     BackupService,
     FileImportService,
+    QRExportService,
     QRImportService,
     SecurityService,
     VaultService
@@ -20,6 +22,8 @@ export type {
     BackupRestoreResult,
     FileImportPreview,
     GroupView,
+    QRExportImage,
+    QRExportResult,
     QRImportPreview,
     SecuritySettings
 } from "./models.js";

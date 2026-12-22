@@ -79,6 +79,27 @@ export interface GroupView {
 }
 
 /**
+ * QRExportImage represents one generated QR image.
+ */
+export interface QRExportImage {
+    "index": number;
+    "total": number;
+    "accountCount": number;
+    "labels": string[] | null;
+    "png": string | null;
+}
+
+/**
+ * QRExportResult contains a complete QR export operation.
+ */
+export interface QRExportResult {
+    "format": string;
+    "accountCount": number;
+    "qrCount": number;
+    "qrs": QRExportImage[] | null;
+}
+
+/**
  * QRImportPreview contains safe display metadata only. It never contains an
  * otpauth URI, Base32 secret, raw QR payload, or full local file path.
  */

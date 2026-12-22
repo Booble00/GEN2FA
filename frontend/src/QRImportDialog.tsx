@@ -123,7 +123,7 @@ export default function QRImportDialog({ onClose, onImported }: { onClose: () =>
     <section className="modal-card vault-modal qr-import-modal" role="dialog" aria-modal="true" aria-labelledby="qr-import-title">
       <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar" disabled={busy}>×</button>
       <div className="modal-icon">▦</div>
-      <div className="feature-kicker">CENTRO DE MIGRACIÓN · GEN2FA 0.8.0</div>
+      <div className="feature-kicker">CENTRO DE MIGRACIÓN · GEN2FA 0.9.0</div>
       <h2 id="qr-import-title">Importar autenticadores</h2>
       <p className="modal-body">Importa desde códigos QR o desde copias locales de otros autenticadores. GEN2FA procesa los archivos en este equipo y muestra una vista previa sin revelar las semillas.</p>
 

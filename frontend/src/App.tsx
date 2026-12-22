@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { SecurityService, VaultService } from '../bindings/gen2fa.local/desktop'
 import BackupCenter from './BackupCenter'
 import QRImportDialog from './QRImportDialog'
+import QRExportDialog from './QRExportDialog'
 
 type PageKey = 'dashboard' | 'authenticators' | 'vault' | 'backups' | 'security' | 'settings'
 type DialogKind = 'add' | 'import' | 'qr' | 'vault' | 'backup'  | 'password' | null
@@ -138,6 +139,7 @@ function App() {
   const [vaultStatusLoaded, setVaultStatusLoaded] = useState(false)
   const [accounts, setAccounts] = useState<AccountView[]>([])
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([])
+  const [qrExportOpen, setQrExportOpen] = useState(false)
   const [bulkOrganizationOpen, setBulkOrganizationOpen] = useState(false)
   const [groups, setGroups] = useState<GroupView[]>([])
   const [selectedGroupId, setSelectedGroupId] = useState('all')
@@ -206,6 +208,7 @@ function App() {
     if (!vaultStatus.unlocked) {
       setSelectedAccountIds([])
       setBulkOrganizationOpen(false)
+      setQrExportOpen(false)
     }
   }, [vaultStatus.unlocked])
 
@@ -242,6 +245,10 @@ function App() {
   const openAddAccount = () => setDialog(vaultStatus.unlocked ? 'add' : 'vault')
   const openImportAccounts = () => setDialog(vaultStatus.unlocked ? 'import' : 'vault')
   const openQRImport = () => setDialog(vaultStatus.unlocked ? 'qr' : 'vault')
+  const openQRExport = () => {
+    if (!vaultStatus.unlocked || selectedAccountIds.length === 0) return
+    setQrExportOpen(true)
+  }
 
   const openPrimaryAction = () => {
     if (page === 'backups') setDialog('backup')
@@ -441,7 +448,7 @@ function App() {
           </div>
           <div className="profile-row">
             <div className="profile-avatar">G</div>
-            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.8.0</span></div>
+            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.9.0</span></div>
             <button className="icon-button subtle" aria-label="Configuración" onClick={() => setPage('settings')}><Icon name="more" size={18}/></button>
           </div>
         </div>
@@ -468,12 +475,12 @@ function App() {
           </div>
 
           {page === 'dashboard' && <Dashboard vaultStatus={vaultStatus} accounts={accounts} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} onVault={() => setDialog('vault')} accountActions={accountActions}/>}
-          {page === 'authenticators' && <Authenticators query={query} setQuery={setQuery} accounts={filteredAccounts} allAccounts={accounts} groups={groups} selectedGroupId={selectedGroupId} onSelectGroup={(value) => { setSelectedGroupId(value); setSelectedTag('') }} selectedTag={selectedTag} onSelectTag={setSelectedTag} availableTags={[...new Set(accounts.flatMap(account => account.tags))].sort((a, b) => a.localeCompare(b))} onCreateGroup={() => setGroupDialog(null)} onEditGroup={(group) => setGroupDialog(group)} onDeleteGroup={(group) => void deleteGroup(group)} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} accountActions={accountActions} selectedAccountIds={selectedAccountIds} onSelectVisibleAccounts={selectVisibleAccounts} onClearSelection={() => setSelectedAccountIds([])} onBulkOrganize={() => setBulkOrganizationOpen(true)} onBulkFavorite={(favorite) => void setSelectedFavorites(favorite)} onBulkDelete={() => void deleteSelectedAccounts()}/>}
+          {page === 'authenticators' && <Authenticators query={query} setQuery={setQuery} accounts={filteredAccounts} allAccounts={accounts} groups={groups} selectedGroupId={selectedGroupId} onSelectGroup={(value) => { setSelectedGroupId(value); setSelectedTag('') }} selectedTag={selectedTag} onSelectTag={setSelectedTag} availableTags={[...new Set(accounts.flatMap(account => account.tags))].sort((a, b) => a.localeCompare(b))} onCreateGroup={() => setGroupDialog(null)} onEditGroup={(group) => setGroupDialog(group)} onDeleteGroup={(group) => void deleteGroup(group)} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} accountActions={accountActions} selectedAccountIds={selectedAccountIds} onSelectVisibleAccounts={selectVisibleAccounts} onClearSelection={() => setSelectedAccountIds([])} onBulkOrganize={() => setBulkOrganizationOpen(true)} onBulkFavorite={(favorite) => void setSelectedFavorites(favorite)} onBulkDelete={() => void deleteSelectedAccounts()} onBulkExport={openQRExport}/>}
           {page === 'security' && <SecurityCenter vaultUnlocked={vaultStatus.unlocked} onChangePassword={() => setDialog('password')}/>}
           {page === 'backups' && <BackupCenter />}
           {page !== 'dashboard' && page !== 'authenticators' && page !== 'security' && page !== 'backups' && <FeaturePage page={page} onAction={() => setDialog('vault')}/>}
 
-          <footer className="app-footer"><span>GEN2FA <b>0.8.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
+          <footer className="app-footer"><span>GEN2FA <b>0.9.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
         </div>
       </main>
 
@@ -486,6 +493,7 @@ function App() {
       />}
       {(dialog === 'add' || dialog === 'import') && vaultStatus.unlocked && <AccountDialog kind={dialog} onClose={() => setDialog(null)} onSaved={onAccountSaved}/>}
       {dialog === 'qr' && vaultStatus.unlocked && <QRImportDialog onClose={() => setDialog(null)} onImported={onAccountSaved}/>}
+      {qrExportOpen && vaultStatus.unlocked && selectedAccountIds.length > 0 && <QRExportDialog accounts={accounts.filter(account => selectedAccountIds.includes(account.id))} onClose={() => setQrExportOpen(false)}/> }
       {dialog === 'backup' && <Dialog kind="backup" onClose={() => setDialog(null)}/>}
       {dialog === 'password' && <PasswordChangeDialog onClose={() => setDialog(null)}/> }
       {editingAccount && vaultStatus.unlocked && <AccountAppearanceDialog account={editingAccount} onClose={() => setEditingAccount(null)} onSaved={onAppearanceSaved}/> }
@@ -565,7 +573,7 @@ function SecurityStep({ icon, title, description, status }: { icon: IconName; ti
   return <div className="security-step"><div className="step-icon"><Icon name={icon} size={16}/></div><div className="step-copy"><strong>{title}</strong><span>{description}</span></div><span className="step-status">{status}</span></div>
 }
 
-function Authenticators({ query, setQuery, accounts, allAccounts, groups, selectedGroupId, onSelectGroup, selectedTag, onSelectTag, availableTags, onCreateGroup, onEditGroup, onDeleteGroup, accountsError, onAdd, onImport, accountActions, selectedAccountIds, onSelectVisibleAccounts, onClearSelection, onBulkOrganize, onBulkFavorite, onBulkDelete }: {
+function Authenticators({ query, setQuery, accounts, allAccounts, groups, selectedGroupId, onSelectGroup, selectedTag, onSelectTag, availableTags, onCreateGroup, onEditGroup, onDeleteGroup, accountsError, onAdd, onImport, accountActions, selectedAccountIds, onSelectVisibleAccounts, onClearSelection, onBulkOrganize, onBulkFavorite, onBulkDelete, onBulkExport }: {
   query: string
   setQuery: (value: string) => void
   accounts: AccountView[]
@@ -589,6 +597,7 @@ function Authenticators({ query, setQuery, accounts, allAccounts, groups, select
   onBulkOrganize: () => void
   onBulkFavorite: (favorite: boolean) => void
   onBulkDelete: () => void
+  onBulkExport: () => void
 }) {
   const visibleSelected = accounts.length > 0 && accounts.every(account => selectedAccountIds.includes(account.id))
   return <section className="content-card authenticator-page-card">
@@ -608,6 +617,7 @@ function Authenticators({ query, setQuery, accounts, allAccounts, groups, select
       <button type="button" className="bulk-select-visible" onClick={() => onSelectVisibleAccounts(accounts.map(account => account.id))} disabled={accounts.length === 0}>{visibleSelected ? 'Quitar selección visible' : 'Seleccionar visibles'}</button>
       {selectedAccountIds.length > 0 && <>
         <span className="bulk-selection-count">{selectedAccountIds.length} seleccionadas</span>
+        <button type="button" className="bulk-action" onClick={onBulkExport}><Icon name="download" size={14}/> Exportar QR</button>
         <button type="button" className="bulk-action" onClick={onBulkOrganize}><Icon name="folder" size={14}/> Grupo y etiquetas</button>
         <button type="button" className="bulk-action" onClick={() => onBulkFavorite(true)}><Icon name="star" size={14}/> Favoritos</button>
         <button type="button" className="bulk-action" onClick={() => onBulkFavorite(false)}>Quitar favoritos</button>
@@ -972,7 +982,7 @@ function SecurityCenter({ vaultUnlocked, onChangePassword }: {
   return <section className="security-center">
     <div className="security-center-intro content-card">
       <div className="feature-icon"><Icon name="shieldCheck" size={30}/></div>
-      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.8.0</div>
+      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.9.0</div>
       <h2>Tu bóveda, bajo control.</h2>
       <p>Configura cómo se bloquea la sesión y cuánto tiempo permanece un código OTP en el portapapeles. Las preferencias no contienen semillas ni contraseñas.</p>
       <div className="security-session-status">
@@ -1244,7 +1254,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
     <section className="modal-card vault-modal" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
       <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar"><Icon name="x" size={19}/></button>
       <div className="modal-icon"><Icon name="shieldCheck" size={25}/></div>
-      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.8.0</div>
+      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.9.0</div>
 
       {step === 'loading' && <><h2 id="vault-dialog-title">Comprobando almacenamiento</h2><p className="modal-body">Consultando el estado local de la bóveda...</p></>}
 

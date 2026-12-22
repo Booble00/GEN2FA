@@ -34,7 +34,7 @@ export function ConfirmQRImport(ids: string[] | null): $CancellablePromise<$mode
 
 /**
  * SelectAndPreviewQRImages opens the native multi-file picker and scans up to
- * eight PNG, JPEG or GIF images. A Google migration QR can yield several account
+ * 128 PNG, JPEG or GIF images. A Google migration QR can yield several account
  * previews; multi-part exports are accepted only when every shard is selected.
  */
 export function SelectAndPreviewQRImages(): $CancellablePromise<$models.QRImportPreview[] | null> {
