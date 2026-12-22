@@ -26,12 +26,12 @@ import (
 )
 
 const (
-	maxQRFiles          = 8
+	maxQRFiles          = 128
 	maxQRFileBytes      = 12 << 20 // 12 MiB per image
 	maxQRImagePixels    = 24_000_000
 	maxQRImageSide      = 8_000
 	maxQRSymbolsPerFile = 12
-	maxQRItemsPerBatch  = 64
+	maxQRItemsPerBatch  = 8192
 	qrDecodeTimeout     = 8 * time.Second
 	maxQRPayloadText    = 512 << 10 // Google Authenticator exports can be larger than ordinary otpauth URIs.
 )
