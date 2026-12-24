@@ -1,12 +1,12 @@
 # GEN2FA
 
-**Rama de desarrollo v0.10.0 — todavía no publicada.**
+**Versión 0.10.0.**
 
 GEN2FA es una aplicación de escritorio para administrar códigos de autenticación en dos pasos (2FA) mediante una bóveda local cifrada. Está construida con Go, Wails 3, React y TypeScript.
 
 Repositorio: <https://github.com/Booble00/GEN2FA>
 
-> **Estado del proyecto:** la compilación y ejecución de Windows se han verificado en el entorno de desarrollo del proyecto. La configuración de otros sistemas operativos no implica que esas distribuciones estén construidas o probadas. Esta rama v0.10.0 todavía no constituye una publicación final.
+> **Estado del proyecto:** la compilación, ejecución e instalación de Windows se han verificado en el entorno de desarrollo del proyecto. La configuración de otros sistemas operativos no implica que esas distribuciones estén construidas o probadas.
 
 ## Características
 

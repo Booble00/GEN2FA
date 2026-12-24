@@ -2,7 +2,7 @@
 
 Los cambios relevantes de GEN2FA se documentan en este archivo.
 
-## [0.10.0] - Unreleased
+## [0.10.0] - 2026-12-24
 
 ### Añadido
 
@@ -45,4 +45,4 @@ Los cambios relevantes de GEN2FA se documentan en este archivo.
 - Pruebas manuales de 2FAS cifrado en `wails3 dev`.
 - Pruebas de cancelación de importaciones Aegis y 2FAS.
 
-La publicación final requiere completar la revisión del repositorio, comprobar los metadatos de versión y volver a validar la distribución de Windows.
+La distribución de Windows x64 se compiló y se verificó mediante instalación local de esta versión. Las distribuciones para macOS, iOS y Linux no se han construido ni probado como parte de esta validación.
