@@ -26,6 +26,7 @@ const (
 // excludes OTP seeds, raw URIs, file contents and absolute local paths.
 type FileImportPreview struct {
 	ID            string `json:"id"`
+	SourceID      string `json:"sourceId,omitempty"`
 	FileName      string `json:"fileName"`
 	Format        string `json:"format"`
 	Issuer        string `json:"issuer"`
@@ -41,9 +42,12 @@ type FileImportPreview struct {
 }
 
 type fileImportRef struct {
-	Path   string
-	Index  int
-	Digest [32]byte
+	Path            string
+	Index           int
+	Digest          [32]byte
+	Encrypted       bool
+	EncryptedFormat string
+	SourceID        string
 }
 
 // FileImportService imports plaintext authenticator exports locally. It keeps
@@ -55,6 +59,7 @@ type FileImportService struct {
 	selectFiles func() ([]string, error)
 	batchID     string
 	pendingRefs map[string]fileImportRef
+	unlocking   bool
 }
 
 func NewFileImportService(vault *VaultService) *FileImportService {
@@ -67,8 +72,7 @@ func (s *FileImportService) setFileSelector(selector func() ([]string, error)) {
 	s.mu.Unlock()
 }
 
-// SelectAndPreviewFiles opens the native picker and parses supported plaintext
-// exports. Password-protected exports are explicitly marked unsupported.
+// SelectAndPreviewFiles opens the native picker and previews supported plaintext and password-protected Aegis and 2FAS exports.
 func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error) {
 	s.vault.mu.Lock()
 	unlockErr := s.vault.requireUnlockedLocked()
@@ -124,6 +128,19 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 			continue
 		}
 		candidates, parseErr := migration.ParseAuthenticatorFile(filepath.Base(path), data)
+		encryptedFormat := ""
+		if errors.Is(parseErr, migration.ErrEncryptedImport) {
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".json":
+				if migration.IsAegisPasswordProtected(data) {
+					encryptedFormat = "Aegis"
+				}
+			case ".2fas":
+				if migration.IsTwoFASPasswordProtected(data) {
+					encryptedFormat = "2FAS"
+				}
+			}
+		}
 		wipeBytes(data)
 		defer func(rows []migration.FileCandidate) {
 			for i := range rows {
@@ -133,6 +150,21 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 			}
 		}(candidates)
 		if parseErr != nil {
+			if encryptedFormat != "" {
+				previewID, idErr := randomPreviewID()
+				if idErr != nil {
+					return nil, idErr
+				}
+				ref := fileImportRef{Path: path, Index: -1, Digest: digest, Encrypted: true, EncryptedFormat: encryptedFormat, SourceID: previewID}
+				preview := FileImportPreview{
+					ID: previewID, SourceID: previewID,
+					FileName: filepath.Base(path), Format: encryptedFormat,
+					Status:  "locked",
+					Message: "Copia cifrada. Introduce su contraseña para mostrar las cuentas.",
+				}
+				scanned = append(scanned, scannedRow{preview: preview, ref: ref})
+				continue
+			}
 			status, message := importErrorPreview(parseErr)
 			previewID, idErr := randomPreviewID()
 			if idErr != nil {
@@ -201,6 +233,11 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 	previews := make([]FileImportPreview, 0, len(scanned))
 	for _, item := range scanned {
 		preview := item.preview
+		if preview.Status == "locked" {
+			s.pendingRefs[preview.ID] = item.ref
+			previews = append(previews, preview)
+			continue
+		}
 		if item.account == nil || preview.Status != "ready" {
 			previews = append(previews, preview)
 			continue
@@ -223,6 +260,19 @@ func (s *FileImportService) SelectAndPreviewFiles() ([]FileImportPreview, error)
 // ConfirmImport reparses the selected plaintext files, verifies their hashes
 // and writes all selected accounts in a single encrypted vault transaction.
 func (s *FileImportService) ConfirmImport(ids []string) ([]AccountView, error) {
+	return s.confirmImport(ids, nil)
+}
+
+// ConfirmImportWithPasswords imports password-protected Aegis and 2FAS exports.
+func (s *FileImportService) ConfirmImportWithPasswords(ids []string, passwords map[string]string) ([]AccountView, error) {
+	defer clearImportPasswords(passwords)
+	if len(passwords) > maxImportFilesPerBatch {
+		return nil, errors.New("demasiadas contraseñas para esta importación")
+	}
+	return s.confirmImport(ids, passwords)
+}
+
+func (s *FileImportService) confirmImport(ids []string, encryptedPasswords map[string]string) ([]AccountView, error) {
 	if len(ids) == 0 || len(ids) > maxImportItemsPerBatch {
 		return nil, fmt.Errorf("selecciona entre 1 y %d autenticadores válidos", maxImportItemsPerBatch)
 	}
@@ -267,6 +317,11 @@ func (s *FileImportService) ConfirmImport(ids []string) ([]AccountView, error) {
 		}
 	}()
 	for id, ref := range refs {
+		if ref.Encrypted {
+			if password, ok := encryptedPasswords[ref.SourceID]; !ok || password == "" {
+				return nil, errors.New("introduce nuevamente la contraseña de la copia cifrada seleccionada")
+			}
+		}
 		candidates, ok := parsedByPath[ref.Path]
 		if !ok {
 			data, digest, err := readMigrationFile(ref.Path)
@@ -277,9 +332,18 @@ func (s *FileImportService) ConfirmImport(ids []string) ([]AccountView, error) {
 				wipeBytes(data)
 				return nil, fmt.Errorf("el archivo %s cambió desde la vista previa; vuelve a seleccionarlo", filepath.Base(ref.Path))
 			}
-			candidates, err = migration.ParseAuthenticatorFile(filepath.Base(ref.Path), data)
+			if ref.Encrypted {
+				x := []byte(encryptedPasswords[ref.SourceID])
+				candidates, err = parseEncryptedImport(data, x, ref.EncryptedFormat)
+				wipeBytes(x)
+			} else {
+				candidates, err = migration.ParseAuthenticatorFile(filepath.Base(ref.Path), data)
+			}
 			wipeBytes(data)
 			if err != nil {
+				if errors.Is(err, migration.ErrInvalidImportPassword) || errors.Is(err, migration.ErrEncryptedImportIntegrity) {
+					return nil, errors.New("la contraseña es incorrecta o la copia cifrada no pudo autenticarse")
+				}
 				return nil, fmt.Errorf("no se pudo verificar el archivo %s", filepath.Base(ref.Path))
 			}
 			parsedByPath[ref.Path] = candidates

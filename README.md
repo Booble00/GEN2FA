@@ -1,17 +1,19 @@
 # GEN2FA
 
-**GEN2FA 0.8.0** es una aplicación de escritorio para administrar códigos de autenticación en dos pasos (2FA) mediante una bóveda local cifrada. Está construida con Go, Wails 3, React y TypeScript.
+**Rama de desarrollo v0.10.0 — todavía no publicada.**
+
+GEN2FA es una aplicación de escritorio para administrar códigos de autenticación en dos pasos (2FA) mediante una bóveda local cifrada. Está construida con Go, Wails 3, React y TypeScript.
 
 Repositorio: <https://github.com/Booble00/GEN2FA>
 
-> **Estado del proyecto:** la compilación de Windows y la apertura del ejecutable `bin/GEN2FA.exe` se han verificado en el entorno de desarrollo del proyecto. La configuración de otros paquetes o sistemas operativos no implica que esas distribuciones hayan sido probadas.
+> **Estado del proyecto:** la compilación y ejecución de Windows se han verificado en el entorno de desarrollo del proyecto. La configuración de otros sistemas operativos no implica que esas distribuciones estén construidas o probadas. Esta rama v0.10.0 todavía no constituye una publicación final.
 
 ## Características
 
 ### Bóveda local
 
 - Creación de una bóveda protegida por contraseña maestra.
-- Clave de recuperación independiente para recuperar el acceso.
+- Clave de recuperación independiente.
 - Bloqueo y desbloqueo de la bóveda.
 - Almacenamiento cifrado de las cuentas y sus parámetros OTP.
 - Cambio de contraseña maestra.
@@ -36,29 +38,44 @@ La clave de recuperación se muestra durante la configuración inicial. GEN2FA n
 - Etiquetas por cuenta.
 - Organización y operaciones en lote para varias cuentas.
 
-### Centro de migración e importación
+## Centro de migración e importación
 
-GEN2FA puede analizar imágenes QR y exportaciones locales de otros autenticadores. La vista previa muestra metadatos de las cuentas, no las semillas secretas.
+GEN2FA permite importar imágenes QR y exportaciones locales de otros autenticadores. La vista previa muestra metadatos de las cuentas, no las semillas secretas.
 
-**Importación desde QR:**
+### Importación desde QR
 
 - QR estándar con URI `otpauth://`.
 - QR de migración de Google Authenticator (`otpauth-migration://`).
 - Lectura de imágenes PNG, JPEG y GIF.
 - Importaciones de Google divididas en varias partes: deben seleccionarse todas las partes necesarias para completar la exportación.
 
-**Importación desde archivos:**
+### Importación desde archivos
 
-- Aegis JSON sin cifrar.
-- 2FAS sin contraseña.
+- **Aegis:** JSON sin cifrar y exportaciones JSON cifradas con contraseña.
+- **2FAS:** archivos `.2fas` sin cifrar y exportaciones cifradas con contraseña.
 - Bitwarden JSON y CSV.
 - LastPass Authenticator JSON.
 - Raivo JSON descifrado.
 - Archivos TXT que contienen URI `otpauth`.
 
-Las exportaciones protegidas por contraseña que el importador no puede descifrar se marcan como no compatibles. En particular, GEN2FA no debe considerarse capaz de abrir automáticamente cualquier archivo de exportación de terceros.
+Las exportaciones cifradas compatibles se desbloquean localmente. GEN2FA solicita la contraseña para generar la vista previa y vuelve a solicitarla antes de guardar las cuentas seleccionadas.
 
-#### Detección de duplicados
+La compatibilidad con Aegis cifrado requiere un slot protegido por contraseña. Las copias que solo utilizan mecanismos biométricos o slots no compatibles no se pueden desbloquear mediante este flujo.
+
+Para 2FAS cifrado se admiten las versiones de esquema 1 a 4 reconocidas por el importador. La compatibilidad de cada cuenta depende de los tipos y parámetros OTP que admite GEN2FA.
+
+Los servicios que contienen parámetros no compatibles se muestran como no compatibles y no se importan.
+
+### Límites del importador de archivos
+
+- Tamaño máximo por archivo: 12 MiB.
+- Máximo de archivos por lote: 128.
+- Máximo de cuentas por lote: 2000.
+- Tamaño máximo de contraseña de importación: 1024 bytes.
+
+Estos límites se aplican además de las validaciones estructurales y criptográficas propias de cada formato.
+
+### Detección de duplicados
 
 La vista previa clasifica los resultados antes de guardarlos:
 
@@ -67,41 +84,51 @@ La vista previa clasifica los resultados antes de guardarlos:
 - Las cuentas nuevas se identifican como listas para importar.
 - Los elementos no compatibles o no válidos no se importan.
 
-La importación confirmada se guarda en una única actualización de la bóveda. Si un archivo de origen contiene semillas en texto claro, debe mantenerse protegido y eliminarse de forma segura cuando ya no sea necesario.
+Antes de confirmar, GEN2FA vuelve a leer los archivos y comprueba su huella SHA-256. Si un archivo cambió desde la vista previa, se rechaza la operación.
 
-### Copias de seguridad y restauración
+La importación confirmada se guarda en una única actualización de la bóveda cifrada.
+
+Los archivos de exportación pueden contener semillas en texto claro. Deben mantenerse protegidos y eliminarse cuando ya no sean necesarios.
+
+## Copias de seguridad y restauración
 
 - Creación y administración de copias cifradas.
 - Importación y exportación de copias GEN2FA con extensión `.g2fabak`.
 - Restauración mediante contraseña maestra o clave de recuperación.
-- Validación de la copia y de sus datos antes de sustituir la bóveda.
+- Validación de la copia y sus datos antes de sustituir la bóveda.
 - Creación de una copia de seguridad de la bóveda actual antes de completar una restauración.
 
 Una copia cifrada no sustituye la necesidad de conservar la contraseña maestra o la clave de recuperación correspondiente.
 
-### Controles de seguridad
+## Controles de seguridad
 
 - Bloqueo manual de la bóveda.
 - Configuración de bloqueo por inactividad y al perder el foco de la ventana.
 - Configuración de limpieza del portapapeles después de copiar un código.
-- Procesamiento local de las imágenes y archivos en los flujos de importación descritos.
+- Procesamiento local de las imágenes y archivos en los flujos descritos.
 - Las vistas previas de importación no muestran ni devuelven las semillas secretas.
+- Validación del contenido y límites de los archivos antes de procesarlos.
+- Verificación de integridad del archivo entre la vista previa y la confirmación.
+- Limpieza best-effort de buffers mutables de memoria bajo control de Go.
+
+La limpieza de memoria no garantiza el borrado físico de todas las copias de secretos. Consulta `docs/GEN2FA-v0.10.0-SECURITY.md`.
 
 ## Requisitos
 
 ### Para utilizar la aplicación en Windows
 
-- Windows compatible con la aplicación de escritorio Wails y WebView2.
+- Windows compatible con la aplicación de escritorio Wails.
+- WebView2 Runtime.
 - El ejecutable de Windows generado por la compilación del proyecto.
 
 ### Para desarrollar y compilar
 
-- Go **1.26.0 o posterior**, de acuerdo con `go.mod`.
-- Node.js y npm compatibles con la versión de Vite declarada en `frontend/package.json`.
-- Wails 3 CLI, versión **3.0.0**.
+- Go 1.26.0 o posterior, de acuerdo con `go.mod`.
+- Node.js y npm compatibles con la versión declarada en `frontend/package.json`.
+- Wails 3 CLI, versión 3.0.0.
 - Herramientas de compilación de Go para Windows.
 
-Las versiones utilizadas durante la verificación de este proyecto incluyen Go 1.27.3, Node.js 24, npm 11 y Wails 3.0.0.
+Las versiones utilizadas durante la verificación incluyen Go 1.27.3, Node.js 24, npm 11 y Wails 3.0.0.
 
 ## Uso en Windows
 
@@ -138,23 +165,26 @@ go mod tidy
 ### 2. Instalar dependencias del frontend
 
 ```powershell
-cd .\frontend
+Push-Location .\frontend
 npm install
 npm run build
-cd ..
+Pop-Location
 ```
 
 ### 3. Ejecutar las pruebas de Go
 
-Desde la raíz del repositorio:
-
 ```powershell
 go test -count=1 ./...
+go vet ./...
 ```
 
-### 4. Compilar para Windows
+### 4. Comprobar el formato de los cambios
 
-Desde la raíz del repositorio:
+```powershell
+git diff --check
+```
+
+### 5. Compilar para Windows
 
 ```powershell
 wails3 task windows:build
@@ -179,9 +209,7 @@ Get-Item .\bin\GEN2FA.exe |
 Get-FileHash .\bin\GEN2FA.exe -Algorithm SHA256
 ```
 
-### 5. Ejecutar en modo desarrollo
-
-La configuración del proyecto utiliza tareas Wails. Para iniciar el flujo de desarrollo configurado:
+### 6. Ejecutar en modo desarrollo
 
 ```powershell
 wails3 dev
@@ -191,38 +219,46 @@ wails3 dev
 
 ```text
 GEN2FA/
-├── build/                  # Configuración y recursos de compilación
+├── build/                   # Configuración y recursos de compilación
+├── docs/                    # Documentación técnica y de seguridad
 ├── frontend/
-│   ├── src/                # Interfaz React y TypeScript
-│   └── bindings/            # Bindings generados por Wails; no editar manualmente
+│   ├── src/                 # Interfaz React y TypeScript
+│   └── bindings/             # Bindings generados por Wails
 ├── internal/
-│   ├── backupfile/         # Formato y validación de copias
-│   ├── migration/          # Adaptadores de importación y parser de Google
-│   ├── otp/                # Generación y validación OTP
-│   ├── vaultcrypto/        # Cifrado y recuperación de la bóveda
-│   └── vaultstore/         # Persistencia local
-├── backupservice.go        # Copias, importación, exportación y restauración
-├── fileimportservice.go    # Importación desde archivos
-├── qrimportservice.go      # Importación desde imágenes QR
-├── securityservice.go      # Preferencias y controles de seguridad
-├── vaultservice.go         # Ciclo de vida y operaciones de la bóveda
-├── vaultgroups.go          # Grupos y etiquetas
-├── vaultbulk.go            # Operaciones por lote
-├── main.go                 # Inicio de la aplicación Wails
-└── go.mod                  # Módulo y dependencias de Go
+│   ├── backupfile/          # Formato y validación de copias
+│   ├── migration/            # Adaptadores y descifrado de importaciones
+│   ├── otp/                  # Generación y validación OTP
+│   ├── sessionidle/          # Gestión de inactividad
+│   ├── vaultcrypto/          # Cifrado y recuperación de la bóveda
+│   └── vaultstore/           # Persistencia local
+├── backupservice.go         # Copias y restauración
+├── fileimportservice.go     # Importación desde archivos
+├── fileimportservice_encrypted.go
+├── qrimportservice.go       # Importación desde imágenes QR
+├── securityservice.go       # Preferencias y controles de seguridad
+├── vaultservice.go          # Ciclo de vida y operaciones de bóveda
+├── vaultgroups.go           # Grupos y etiquetas
+├── vaultbulk.go             # Operaciones por lote
+├── main.go                  # Inicio de Wails
+└── go.mod                   # Módulo y dependencias de Go
 ```
 
-Los archivos de `frontend/bindings/` son generados por Wails. Regénéralos mediante las tareas de Wails cuando cambien los servicios o modelos de Go; no mantengas cambios manuales en esos archivos.
+Los archivos de `frontend/bindings/` son generados por Wails. Regénéralos cuando cambien los servicios o modelos de Go. No mantengas cambios manuales en esos archivos.
 
 ## Pruebas
 
-El proyecto incluye pruebas para, entre otros aspectos:
+La suite incluye pruebas para:
 
 - Generación y validación TOTP/HOTP.
 - Cifrado, recuperación y almacenamiento de la bóveda.
 - Creación, importación, exportación y restauración de copias.
 - Importación QR y migración de Google Authenticator.
-- Importación desde archivos y detección de duplicados.
+- Importación Aegis cifrada y sin cifrar.
+- Importación 2FAS cifrada y sin cifrar.
+- Contraseñas incorrectas, reintentos y autenticación de datos cifrados.
+- Detección de cambios de archivos entre vista previa y confirmación.
+- Cancelación de importaciones cifradas.
+- Detección de duplicados.
 - Grupos, etiquetas, favoritos y operaciones en lote.
 - Preferencias y controles de seguridad.
 
@@ -232,19 +268,25 @@ Ejecuta la suite completa con:
 go test -count=1 ./...
 ```
 
+Ejecuta también:
+
+```powershell
+go vet ./...
+```
+
 ## Seguridad y buenas prácticas
 
 - Utiliza una contraseña maestra robusta y única.
 - Conserva la clave de recuperación fuera del equipo y separada de la bóveda.
 - Guarda copias cifradas en un destino seguro y comprueba periódicamente que puedes restaurarlas.
 - No compartas capturas, archivos de exportación ni registros que puedan contener secretos.
-- Trata los archivos de exportación de otros autenticadores como información sensible: algunos pueden contener semillas en texto claro.
+- Trata los archivos de exportación como información sensible, incluso cuando estén cifrados.
 - Antes de importar, revisa cuidadosamente las cuentas nuevas y las que aparecen marcadas para revisión.
 - Bloquea la bóveda cuando termines de utilizarla, especialmente en equipos compartidos.
 - No consideres la eliminación de un archivo como sustituto de una copia de seguridad verificada.
 
-## Estado de la versión 0.8.0
+## Estado de v0.10.0
 
-La versión 0.8.0 reúne la bóveda cifrada, administración de cuentas, organización avanzada, importación QR y desde archivos, detección de duplicados, controles de seguridad y gestión de copias cifradas.
+La rama de desarrollo v0.10.0 incorpora la importación de exportaciones cifradas de Aegis y 2FAS, validaciones de integridad, pruebas de seguridad y limpieza best-effort de memoria.
 
-La compilación de Windows y la generación del frontend forman parte de la verificación de esta versión. Antes de publicar una distribución, ejecuta las pruebas completas y valida el ejecutable en un entorno limpio, además de comprobar manualmente los flujos de creación, desbloqueo, recuperación, importación y restauración.
+Esta versión todavía no está publicada. Antes de generar una distribución final deben completarse la revisión de cambios, la verificación de versiones y metadatos, y las pruebas del instalador en un entorno limpio.

@@ -448,7 +448,7 @@ function App() {
           </div>
           <div className="profile-row">
             <div className="profile-avatar">G</div>
-            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.9.0</span></div>
+            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.10.0</span></div>
             <button className="icon-button subtle" aria-label="Configuración" onClick={() => setPage('settings')}><Icon name="more" size={18}/></button>
           </div>
         </div>
@@ -474,13 +474,13 @@ function App() {
             </div>
           </div>
 
-          {page === 'dashboard' && <Dashboard vaultStatus={vaultStatus} accounts={accounts} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} onVault={() => setDialog('vault')} accountActions={accountActions}/>}
+          {page === 'dashboard' && <Dashboard vaultStatus={vaultStatus} vaultStatusLoaded={vaultStatusLoaded} accounts={accounts} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} onVault={() => setDialog('vault')} onOpenSecurity={() => setPage('security')} accountActions={accountActions}/>}
           {page === 'authenticators' && <Authenticators query={query} setQuery={setQuery} accounts={filteredAccounts} allAccounts={accounts} groups={groups} selectedGroupId={selectedGroupId} onSelectGroup={(value) => { setSelectedGroupId(value); setSelectedTag('') }} selectedTag={selectedTag} onSelectTag={setSelectedTag} availableTags={[...new Set(accounts.flatMap(account => account.tags))].sort((a, b) => a.localeCompare(b))} onCreateGroup={() => setGroupDialog(null)} onEditGroup={(group) => setGroupDialog(group)} onDeleteGroup={(group) => void deleteGroup(group)} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} accountActions={accountActions} selectedAccountIds={selectedAccountIds} onSelectVisibleAccounts={selectVisibleAccounts} onClearSelection={() => setSelectedAccountIds([])} onBulkOrganize={() => setBulkOrganizationOpen(true)} onBulkFavorite={(favorite) => void setSelectedFavorites(favorite)} onBulkDelete={() => void deleteSelectedAccounts()} onBulkExport={openQRExport}/>}
           {page === 'security' && <SecurityCenter vaultUnlocked={vaultStatus.unlocked} onChangePassword={() => setDialog('password')}/>}
           {page === 'backups' && <BackupCenter />}
           {page !== 'dashboard' && page !== 'authenticators' && page !== 'security' && page !== 'backups' && <FeaturePage page={page} onAction={() => setDialog('vault')}/>}
 
-          <footer className="app-footer"><span>GEN2FA <b>0.9.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
+          <footer className="app-footer"><span>GEN2FA <b>0.10.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
         </div>
       </main>
 
@@ -504,15 +504,145 @@ function App() {
   )
 }
 
-function Dashboard({ vaultStatus, accounts, accountsError, onAdd, onImport, onVault, accountActions }: {
+function Dashboard({ vaultStatus, vaultStatusLoaded, accounts, accountsError, onAdd, onImport, onVault, onOpenSecurity, accountActions }: {
   vaultStatus: VaultState
+  vaultStatusLoaded: boolean
   accounts: AccountView[]
   accountsError: string
   onAdd: () => void
   onImport: () => void
   onVault: () => void
+  onOpenSecurity: () => void
   accountActions: AccountActions
 }) {
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettingsState | null>(null)
+  const [securitySettingsLoading, setSecuritySettingsLoading] = useState(true)
+  const [securitySettingsError, setSecuritySettingsError] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    SecurityService.GetSettings()
+      .then((value) => {
+        if (!active) return
+
+        setSecuritySettings({
+          autoLockMinutes: value.autoLockMinutes,
+          clipboardClearSeconds: value.clipboardClearSeconds,
+          lockOnFocusLost: value.lockOnFocusLost,
+          idleDetectionAvailable: value.idleDetectionAvailable,
+          warning: value.warning || '',
+        })
+      })
+      .catch((reason) => {
+        if (active) {
+          setSecuritySettingsError(
+            reason instanceof Error ? reason.message : 'No se pudieron consultar las preferencias de seguridad.'
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setSecuritySettingsLoading(false)
+      })
+
+    return () => { active = false }
+  }, [])
+
+  const settingsVerified = Boolean(
+    !securitySettingsLoading &&
+    securitySettings &&
+    !securitySettingsError &&
+    !securitySettings.warning
+  )
+
+  const storageStatus = !vaultStatusLoaded
+    ? 'Consultando'
+    : vaultStatus.storageReady ? 'Accesible' : 'No disponible'
+
+  const storageDescription = !vaultStatusLoaded
+    ? 'Comprobando el almacenamiento local.'
+    : vaultStatus.storageReady
+      ? 'El almacenamiento local de GEN2FA está accesible.'
+      : 'No se pudo comprobar el acceso al almacenamiento local.'
+
+  const storageTone: 'good' | 'warning' | 'neutral' =
+    !vaultStatusLoaded ? 'neutral' : vaultStatus.storageReady ? 'good' : 'warning'
+
+  const vaultSecurityStatus = !vaultStatusLoaded
+    ? 'Consultando'
+    : !vaultStatus.storageReady
+      ? 'No verificada'
+      : !vaultStatus.vaultExists
+        ? 'No creada'
+        : vaultStatus.unlocked ? 'Desbloqueada' : 'Bloqueada'
+
+  const vaultSecurityDescription = !vaultStatusLoaded
+    ? 'Consultando el archivo de la bóveda.'
+    : !vaultStatus.storageReady
+      ? 'No es posible comprobar el archivo de la bóveda.'
+      : vaultStatus.vaultExists
+        ? 'Archivo de bóveda detectado en el almacenamiento local.'
+        : 'Todavía no existe una bóveda en este perfil.'
+
+  const vaultTone: 'good' | 'warning' | 'neutral' =
+    !vaultStatusLoaded ? 'neutral'
+      : !vaultStatus.storageReady || !vaultStatus.vaultExists ? 'warning'
+        : vaultStatus.unlocked ? 'good' : 'neutral'
+
+  const autoLockStatus = securitySettingsLoading
+    ? 'Consultando'
+    : !settingsVerified
+      ? 'No verificado'
+      : !securitySettings!.idleDetectionAvailable
+        ? 'No disponible'
+        : securitySettings!.autoLockMinutes === 0
+          ? 'Desactivado'
+          : `Configurado · ${securitySettings!.autoLockMinutes} min`
+
+  const autoLockDescription = securitySettingsLoading
+    ? 'Consultando las preferencias guardadas.'
+    : !settingsVerified
+      ? 'No se pudieron confirmar las preferencias guardadas.'
+      : !securitySettings!.idleDetectionAvailable
+        ? 'El sistema no ofrece detección nativa de inactividad; este bloqueo no podrá ejecutarse.'
+        : securitySettings!.autoLockMinutes === 0
+          ? 'El bloqueo automático por inactividad está desactivado.'
+          : `La bóveda está configurada para bloquearse tras ${securitySettings!.autoLockMinutes} minutos de inactividad detectada.`
+
+  const autoLockTone: 'good' | 'warning' | 'neutral' =
+    !settingsVerified ? 'warning'
+      : !securitySettings!.idleDetectionAvailable ? 'warning'
+        : securitySettings!.autoLockMinutes === 0 ? 'neutral' : 'good'
+
+  const focusLockStatus = securitySettingsLoading
+    ? 'Consultando'
+    : !settingsVerified
+      ? 'No verificado'
+      : securitySettings!.lockOnFocusLost ? 'Activado' : 'Desactivado'
+
+  const focusLockDescription = !settingsVerified
+    ? 'No se pudo comprobar esta preferencia.'
+    : securitySettings!.lockOnFocusLost
+      ? 'Programa el bloqueo 60 segundos después de que GEN2FA pierda el foco.'
+      : 'No se solicita el bloqueo al cambiar a otra ventana.'
+
+  const focusLockTone: 'good' | 'warning' | 'neutral' =
+    !settingsVerified ? 'warning'
+      : securitySettings!.lockOnFocusLost ? 'good' : 'neutral'
+
+  const clipboardStatus = securitySettingsLoading
+    ? 'Consultando'
+    : !settingsVerified
+      ? 'No verificado'
+      : `${securitySettings!.clipboardClearSeconds} s`
+
+  const clipboardDescription = !settingsVerified
+    ? 'No se pudo comprobar el tiempo de limpieza del portapapeles.'
+    : `GEN2FA intenta retirar el código OTP copiado tras ${securitySettings!.clipboardClearSeconds} segundos, si el contenido sigue siendo el mismo.`
+
+  const clipboardTone: 'good' | 'warning' | 'neutral' =
+    !settingsVerified ? 'warning' : 'good'
+
   return <>
     <section className="welcome-panel">
       <div className="welcome-content">
@@ -549,15 +679,74 @@ function Dashboard({ vaultStatus, accounts, accountsError, onAdd, onImport, onVa
         </div> : <div className="dashboard-account-list">{accounts.slice(0, 3).map(account => <AccountCard key={account.id} account={account} compact {...accountActions}/>)}</div>}
       </section>
 
-      <section className="content-card security-card">
-        <div className="card-heading"><div><h3>Estado de seguridad</h3><p>Protección y funcionamiento local.</p></div><div className="progress-ring"><span>{vaultStatus.vaultExists ? (vaultStatus.unlocked ? '85%' : '67%') : '0%'}</span></div></div>
-        <div className="progress-track"><span style={{ width: vaultStatus.vaultExists ? (vaultStatus.unlocked ? '85%' : '67%') : '0%' }}/></div>
-        <div className="security-steps">
-          <SecurityStep icon="lock" title="Crear la bóveda cifrada" description="Protección local AES-256-GCM." status={vaultStatus.vaultExists ? 'Completado' : 'Pendiente'}/>
-          <SecurityStep icon="key" title="Configurar acceso maestro" description="Contraseña y recuperación segura." status={vaultStatus.vaultExists ? 'Completado' : 'Pendiente'}/>
-          <SecurityStep icon="shieldCheck" title="Motor OTP conectado" description="TOTP y HOTP calculados en Go." status={vaultStatus.unlocked ? 'Activo' : 'Preparado'}/>
+      <section className="content-card security-card security-check-card">
+        <div className="card-heading">
+          <div>
+            <h3>Estado de seguridad</h3>
+            <p>Controles comprobables de este dispositivo.</p>
+          </div>
+          <span className="security-card-label">ESTADO LOCAL</span>
         </div>
-        <button className="security-link" onClick={onVault}>Revisar configuración de seguridad <Icon name="arrowUpRight" size={15}/></button>
+
+        <div className="security-check-list" aria-live="polite">
+          <SecurityCheck
+            icon="monitor"
+            title="Almacenamiento local"
+            description={storageDescription}
+            status={storageStatus}
+            tone={storageTone}
+          />
+
+          <SecurityCheck
+            icon="shieldCheck"
+            title="Bóveda"
+            description={vaultSecurityDescription}
+            status={vaultSecurityStatus}
+            tone={vaultTone}
+          />
+
+          <SecurityCheck
+            icon="clock"
+            title="Bloqueo automático"
+            description={autoLockDescription}
+            status={autoLockStatus}
+            tone={autoLockTone}
+          />
+
+          <SecurityCheck
+            icon="lock"
+            title="Bloqueo al perder el foco"
+            description={focusLockDescription}
+            status={focusLockStatus}
+            tone={focusLockTone}
+          />
+
+          <SecurityCheck
+            icon="copy"
+            title="Limpieza del portapapeles"
+            description={clipboardDescription}
+            status={clipboardStatus}
+            tone={clipboardTone}
+          />
+        </div>
+
+        {securitySettingsError && (
+          <div className="security-check-notice" role="alert">
+            <Icon name="info" size={15}/>
+            <span>No se pudieron consultar las preferencias: {securitySettingsError}</span>
+          </div>
+        )}
+
+        {securitySettings?.warning && (
+          <div className="security-check-notice" role="status">
+            <Icon name="info" size={15}/>
+            <span>{securitySettings.warning}</span>
+          </div>
+        )}
+
+        <button className="security-link" onClick={onOpenSecurity}>
+          Abrir centro de seguridad <Icon name="arrowUpRight" size={15}/>
+        </button>
       </section>
     </div>
 
@@ -569,8 +758,25 @@ function StatCard({ label, value, note, icon, tone, compact = false }: { label: 
   return <div className="stat-card"><div className={`stat-icon ${tone}`}><Icon name={icon} size={18}/></div><div className="stat-label">{label}</div><div className={`stat-value ${compact ? 'small-value' : ''}`}>{value}</div><div className="stat-note">{note}</div></div>
 }
 
-function SecurityStep({ icon, title, description, status }: { icon: IconName; title: string; description: string; status: string }) {
-  return <div className="security-step"><div className="step-icon"><Icon name={icon} size={16}/></div><div className="step-copy"><strong>{title}</strong><span>{description}</span></div><span className="step-status">{status}</span></div>
+function SecurityCheck({ icon, title, description, status, tone }: {
+  icon: IconName
+  title: string
+  description: string
+  status: string
+  tone: 'good' | 'warning' | 'neutral'
+}) {
+  return (
+    <div className="security-check">
+      <div className="security-check-icon">
+        <Icon name={icon} size={16}/>
+      </div>
+      <div className="security-check-copy">
+        <strong>{title}</strong>
+        <span>{description}</span>
+      </div>
+      <span className={`security-check-status ${tone}`}>{status}</span>
+    </div>
+  )
 }
 
 function Authenticators({ query, setQuery, accounts, allAccounts, groups, selectedGroupId, onSelectGroup, selectedTag, onSelectTag, availableTags, onCreateGroup, onEditGroup, onDeleteGroup, accountsError, onAdd, onImport, accountActions, selectedAccountIds, onSelectVisibleAccounts, onClearSelection, onBulkOrganize, onBulkFavorite, onBulkDelete, onBulkExport }: {
@@ -982,7 +1188,7 @@ function SecurityCenter({ vaultUnlocked, onChangePassword }: {
   return <section className="security-center">
     <div className="security-center-intro content-card">
       <div className="feature-icon"><Icon name="shieldCheck" size={30}/></div>
-      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.9.0</div>
+      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.10.0</div>
       <h2>Tu bóveda, bajo control.</h2>
       <p>Configura cómo se bloquea la sesión y cuánto tiempo permanece un código OTP en el portapapeles. Las preferencias no contienen semillas ni contraseñas.</p>
       <div className="security-session-status">
@@ -1254,7 +1460,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
     <section className="modal-card vault-modal" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
       <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar"><Icon name="x" size={19}/></button>
       <div className="vault-brand-lockup"><img className="vault-brand-logo" src="/GEN2FA-icon-1024.png" alt="GEN2FA" draggable={false}/><div className="vault-brand-copy"><span className="vault-brand-name"><strong>GEN</strong><span>2FA</span></span><span className="vault-brand-caption">SECURE AUTHENTICATOR</span></div></div>
-      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.9.0</div>
+      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.10.0</div>
 
       {step === 'loading' && <><h2 id="vault-dialog-title">Comprobando almacenamiento</h2><p className="modal-body">Consultando el estado local de la bóveda...</p></>}
 

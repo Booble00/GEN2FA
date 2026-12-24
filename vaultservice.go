@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -939,6 +940,7 @@ func wipeBytes(data []byte) {
 	for i := range data {
 		data[i] = 0
 	}
+	runtime.KeepAlive(data)
 }
 
 // wipeVaultAccountSecrets clears decoded seed strings after temporary payload use.

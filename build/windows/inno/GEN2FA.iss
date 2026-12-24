@@ -1,8 +1,8 @@
 [Setup]
 AppId={{D2D96CA3-11BA-4C3B-AE2A-4E91CC1E76AB}}
 AppName=GEN2FA
-AppVersion=0.9.0
-AppVerName=GEN2FA 0.9.0
+AppVersion=0.10.0
+AppVerName=GEN2FA 0.10.0
 AppPublisher=GEN2FA
 AppCopyright=Copyright (C) 2026 GEN2FA
 
@@ -16,10 +16,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 OutputDir=..\..\..\bin
-OutputBaseFilename=GEN2FA-Setup-0.9.0-x64
+OutputBaseFilename=GEN2FA-Setup-0.10.0-x64
 
 SetupIconFile=..\..\..\build\windows\icon.ico
-UninstallDisplayName=GEN2FA 0.9.0
+UninstallDisplayName=GEN2FA 0.10.0
 UninstallDisplayIcon={app}\GEN2FA.exe
 
 WizardStyle=modern
@@ -33,11 +33,11 @@ RestartApplications=no
 Uninstallable=yes
 SetupLogging=yes
 
-VersionInfoVersion=0.9.0.0
+VersionInfoVersion=0.10.0.0
 VersionInfoCompany=GEN2FA
 VersionInfoDescription=Instalador de GEN2FA
 VersionInfoProductName=GEN2FA
-VersionInfoProductVersion=0.9.0.0
+VersionInfoProductVersion=0.10.0.0
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -65,7 +65,7 @@ begin
 end;
 
 function CheckWebView2RegistryKey(
-  const RootKey: HKEY;
+  const RootKey: Integer;
   const SubKey: String): Boolean;
 var
   Version: String;

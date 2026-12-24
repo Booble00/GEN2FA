@@ -53,6 +53,7 @@ export interface BackupRestoreResult {
  */
 export interface FileImportPreview {
     "id": string;
+    "sourceId"?: string;
     "fileName": string;
     "format": string;
     "issuer": string;
