@@ -15,6 +15,7 @@ func main() {
 	vaultService := NewVaultService()
 	securityService := NewSecurityService(vaultService)
 	qrImportService := NewQRImportService(vaultService)
+	qrExportService := NewQRExportService(vaultService)
 	fileImportService := NewFileImportService(vaultService)
 	backupService := NewBackupService(vaultService)
 
@@ -26,6 +27,7 @@ func main() {
 			application.NewService(vaultService),
 			application.NewService(securityService),
 			application.NewService(qrImportService),
+			application.NewService(qrExportService),
 			application.NewService(fileImportService),
 			application.NewService(backupService),
 		},
