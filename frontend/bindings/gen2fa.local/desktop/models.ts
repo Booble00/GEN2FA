@@ -53,6 +53,7 @@ export interface BackupRestoreResult {
  */
 export interface FileImportPreview {
     "id": string;
+    "sourceId"?: string;
     "fileName": string;
     "format": string;
     "issuer": string;
@@ -76,6 +77,27 @@ export interface GroupView {
     "icon": string;
     "sortOrder": number;
     "accountCount": number;
+}
+
+/**
+ * QRExportImage represents one generated QR image.
+ */
+export interface QRExportImage {
+    "index": number;
+    "total": number;
+    "accountCount": number;
+    "labels": string[] | null;
+    "png": string | null;
+}
+
+/**
+ * QRExportResult contains a complete QR export operation.
+ */
+export interface QRExportResult {
+    "format": string;
+    "accountCount": number;
+    "qrCount": number;
+    "qrs": QRExportImage[] | null;
 }
 
 /**

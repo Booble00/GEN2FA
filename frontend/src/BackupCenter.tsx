@@ -153,7 +153,7 @@ export default function BackupCenter() {
   return <section className="backup-center">
     <div className="backup-center-hero content-card">
       <div className="backup-center-hero-copy">
-        <div className="feature-kicker">RECUPERACIÓN Y PORTABILIDAD · GEN2FA 0.8.0</div>
+        <div className="feature-kicker">RECUPERACIÓN Y PORTABILIDAD · GEN2FA 0.9.0</div>
         <h2>Tus copias, siempre bajo tu control.</h2>
         <p>GEN2FA guarda copias del archivo de bóveda ya cifrado. No se exportan semillas, códigos OTP ni contraseñas en texto claro.</p>
         <div className="backup-center-actions">

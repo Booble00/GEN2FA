@@ -31,7 +31,7 @@ const (
 	maxQRImagePixels    = 24_000_000
 	maxQRImageSide      = 8_000
 	maxQRSymbolsPerFile = 12
-	maxQRItemsPerBatch  = 8192
+	maxQRItemsPerBatch  = maxAccounts
 	qrDecodeTimeout     = 8 * time.Second
 	maxQRPayloadText    = 512 << 10 // Google Authenticator exports can be larger than ordinary otpauth URIs.
 )
@@ -89,7 +89,7 @@ func (s *QRImportService) setImageSelector(selector func() ([]string, error)) {
 }
 
 // SelectAndPreviewQRImages opens the native multi-file picker and scans up to
-// eight PNG, JPEG or GIF images. A Google migration QR can yield several account
+// 128 PNG, JPEG or GIF images. A Google migration QR can yield several account
 // previews; multi-part exports are accepted only when every shard is selected.
 func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) {
 	s.vault.mu.Lock()
@@ -128,9 +128,13 @@ func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) 
 			}
 		}
 	}()
+	budget := newQRImageScanBudget()
 	for _, path := range paths {
-		items, scanErr := scanQRImage(path)
+		items, scanErr := scanQRImage(path, budget)
 		if scanErr != nil {
+			if isQRScanBudgetError(scanErr) {
+				return nil, scanErr
+			}
 			previewID, idErr := randomPreviewID()
 			if idErr != nil {
 				return nil, idErr
@@ -212,7 +216,7 @@ func (s *QRImportService) SelectAndPreviewQRImages() ([]QRImportPreview, error) 
 // encrypted atomic vault update. Duplicate IDs or changed files fail closed.
 func (s *QRImportService) ConfirmQRImport(ids []string) ([]AccountView, error) {
 	if len(ids) == 0 || len(ids) > maxQRItemsPerBatch {
-		return nil, errors.New("selecciona entre 1 y 64 autenticadores válidos")
+		return nil, fmt.Errorf("selecciona entre 1 y %d autenticadores válidos", maxQRItemsPerBatch)
 	}
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
@@ -247,11 +251,12 @@ func (s *QRImportService) ConfirmQRImport(ids []string) ([]AccountView, error) {
 	defer clearAccountSecrets(accounts)
 	decodedByPath := make(map[string][]qrScannedItem)
 	defer clearDecodedScans(decodedByPath)
+	budget := newQRImageScanBudget()
 	for id, ref := range refs {
 		items, ok := decodedByPath[ref.Path]
 		if !ok {
 			var err error
-			items, err = scanQRImage(ref.Path)
+			items, err = scanQRImage(ref.Path, budget)
 			if err != nil {
 				clearDecodedScans(decodedByPath)
 				clearAccountSecrets(accounts)
@@ -409,7 +414,19 @@ func (s *QRImportService) ServiceShutdown() error {
 	return s.CancelQRImport()
 }
 
-func scanQRImage(path string) (items []qrScannedItem, retErr error) {
+func scanQRImage(path string, budgets ...*qrImageScanBudget) (items []qrScannedItem, retErr error) {
+	if len(budgets) > 1 {
+		return nil, errors.New("presupuesto de escaneo no válido")
+	}
+
+	var budget *qrImageScanBudget
+	if len(budgets) == 1 {
+		budget = budgets[0]
+	}
+
+	if err := budget.checkTime(); err != nil {
+		return nil, err
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".png", ".jpg", ".jpeg", ".gif":
@@ -428,14 +445,18 @@ func scanQRImage(path string) (items []qrScannedItem, retErr error) {
 		return nil, errors.New("no se pudo leer la imagen seleccionada")
 	}
 	openedInfo, statErr := file.Stat()
-	if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+	if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) || openedInfo.Size() != info.Size() {
 		_ = file.Close()
 		return nil, errors.New("el archivo seleccionado cambió durante la apertura")
+	}
+	if err := budget.reserveBytes(openedInfo.Size()); err != nil {
+		_ = file.Close()
+		return nil, err
 	}
 	data, readErr := io.ReadAll(io.LimitReader(file, maxQRFileBytes+1))
 	defer wipeBytes(data)
 	closeErr := file.Close()
-	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxQRFileBytes {
+	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxQRFileBytes || int64(len(data)) != openedInfo.Size() {
 		return nil, errors.New("no se pudo leer la imagen dentro del límite permitido")
 	}
 	digest := sha256.Sum256(data)
@@ -443,20 +464,36 @@ func scanQRImage(path string) (items []qrScannedItem, retErr error) {
 	if err != nil {
 		return nil, errors.New("el archivo no contiene una imagen válida")
 	}
+	if err := budget.checkTime(); err != nil {
+		return nil, err
+	}
 	if format != "png" && format != "jpeg" && format != "gif" {
 		return nil, errors.New("formato de imagen no compatible")
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > maxQRImageSide || config.Height > maxQRImageSide || int64(config.Width)*int64(config.Height) > maxQRImagePixels {
 		return nil, errors.New("las dimensiones de la imagen superan el límite permitido")
 	}
+	if err := budget.reservePixels(int64(config.Width) * int64(config.Height)); err != nil {
+		return nil, err
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, errors.New("no se pudo decodificar la imagen")
 	}
 	defer wipeQRImage(img)
-	ctx, cancel := context.WithTimeout(context.Background(), qrDecodeTimeout)
+	if err := budget.checkTime(); err != nil {
+		return nil, err
+	}
+	ctx, cancel, ctxErr := budget.newDecodeContext()
+	if ctxErr != nil {
+		return nil, ctxErr
+	}
 	defer cancel()
 	results, decodeErr := qr.DecodeAllContext(ctx, img, qr.WithMaxSymbols(maxQRSymbolsPerFile))
+	defer clearQRDecodeResults(results)
+	if err := budget.checkTime(); err != nil {
+		return nil, err
+	}
 	if decodeErr != nil {
 		// Never use partial decoder output. A timeout, symbol-limit error, or any
 		// other decode failure invalidates the entire image scan.
@@ -547,6 +584,30 @@ func scanQRImage(path string) (items []qrScannedItem, retErr error) {
 		items = append(items, qrScannedItem{preview: QRImportPreview{ID: previewID, FileName: filepath.Base(path), Status: "invalid", Message: "No se encontró ningún código QR legible."}})
 	}
 	return items, nil
+}
+
+// clearQRDecodeResults releases sensitive decoder payload references.
+// Mutable segment data is overwritten before being released. DecodeResult.Text
+// is an immutable Go string: clearing the field releases its reference but
+// cannot guarantee physical zeroization of its previous backing storage.
+func clearQRDecodeResults(results []*qr.DecodeResult) {
+	for i, result := range results {
+		if result == nil {
+			continue
+		}
+
+		result.Text = ""
+
+		for j := range result.Segments {
+			clear(result.Segments[j].Data)
+			result.Segments[j].Data = nil
+		}
+
+		result.Segments = nil
+		result.StructuredAppend = nil
+
+		results[i] = nil
+	}
 }
 
 // qrDecodeFailure rejects every decoder error, even when the QR library also

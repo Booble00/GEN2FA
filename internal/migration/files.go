@@ -59,6 +59,9 @@ func ParseAuthenticatorFile(filename string, data []byte) ([]FileCandidate, erro
 	ext := strings.ToLower(filepath.Ext(filename))
 	switch ext {
 	case ".2fas":
+		if IsTwoFASPasswordProtected(data) {
+			return nil, ErrEncryptedImport
+		}
 		return parseTwoFAS(data)
 	case ".csv":
 		return parseBitwardenCSV(data)
@@ -230,7 +233,7 @@ func parseAegis(data []byte) ([]FileCandidate, error) {
 	if err := decodeSingleJSON(trimmedDB, &db); err != nil {
 		return nil, err
 	}
-	if db.Version != 1 || db.Entries == nil {
+	if db.Version < 1 || db.Version > 3 || db.Entries == nil {
 		return nil, fmt.Errorf("%w: unsupported Aegis database version", ErrMalformedImport)
 	}
 	if len(db.Entries) > MaxImportAccounts {

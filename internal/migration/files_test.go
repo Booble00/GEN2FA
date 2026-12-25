@@ -216,3 +216,20 @@ func TestParseRaivoPlainJSONRejectsTooManyAccounts(t *testing.T) {
 		t.Fatalf("oversized Raivo export should be rejected: %v", err)
 	}
 }
+
+func TestParseAegisCurrentDatabaseVersion3(t *testing.T) {
+	data := `{"version":1,"header":{"slots":null,"params":null},"db":{"version":3,"entries":[{"type":"totp","name":"alice@example.com","issuer":"Example","info":{"secret":"` + testSecret + `","algo":"SHA1","digits":6,"period":30}}],"groups":[]}}`
+
+	rows, err := ParseAuthenticatorFile("aegis.json", []byte(data))
+	if err != nil {
+		t.Fatalf("no se pudo importar Aegis database v3: %v", err)
+	}
+
+	if len(rows) != 1 || rows[0].Status != "ready" || rows[0].Account == nil {
+		t.Fatalf("resultado inesperado para Aegis database v3: %#v", rows)
+	}
+
+	if rows[0].Account.Secret != testSecret {
+		t.Fatal("la semilla importada no coincide")
+	}
+}

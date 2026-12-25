@@ -29,9 +29,23 @@ export function ConfirmImport(ids: string[] | null): $CancellablePromise<$models
 }
 
 /**
- * SelectAndPreviewFiles opens the native picker and parses supported plaintext
- * exports. Password-protected exports are explicitly marked unsupported.
+ * ConfirmImportWithPasswords imports password-protected Aegis and 2FAS exports.
+ */
+export function ConfirmImportWithPasswords(ids: string[] | null, passwords: { [_ in string]?: string } | null): $CancellablePromise<$models.AccountView[] | null> {
+    return $Call.ByID(2567552751, ids, passwords);
+}
+
+/**
+ * SelectAndPreviewFiles opens the native picker and previews supported plaintext and password-protected Aegis and 2FAS exports.
  */
 export function SelectAndPreviewFiles(): $CancellablePromise<$models.FileImportPreview[] | null> {
     return $Call.ByID(3586267576);
+}
+
+/**
+ * UnlockEncryptedFile creates a safe preview for supported encrypted exports.
+ * Passwords and OTP seeds are not retained between unlocking and confirmation.
+ */
+export function UnlockEncryptedFile(previewID: string, password: string): $CancellablePromise<$models.FileImportPreview[] | null> {
+    return $Call.ByID(728126416, previewID, password);
 }
