@@ -1,6 +1,6 @@
 # GEN2FA
 
-**Versión 0.10.0.**
+**Versión 0.11.0.**
 
 GEN2FA es una aplicación de escritorio para administrar códigos de autenticación en dos pasos (2FA) mediante una bóveda local cifrada. Está construida con Go, Wails 3, React y TypeScript.
 
@@ -285,8 +285,10 @@ go vet ./...
 - Bloquea la bóveda cuando termines de utilizarla, especialmente en equipos compartidos.
 - No consideres la eliminación de un archivo como sustituto de una copia de seguridad verificada.
 
-## Estado de v0.10.0
+## Estado de v0.11.0
 
-La rama de desarrollo v0.10.0 incorpora la importación de exportaciones cifradas de Aegis y 2FAS, validaciones de integridad, pruebas de seguridad y limpieza best-effort de memoria.
+La rama de desarrollo v0.11.0 incorpora gestión de múltiples bóvedas cifradas independientes, creación recuperable, cambio seguro entre bóvedas, renombrado y eliminación individual o múltiple.
 
-Esta versión todavía no está publicada. Antes de generar una distribución final deben completarse la revisión de cambios, la verificación de versiones y metadatos, y las pruebas del instalador en un entorno limpio.
+El almacenamiento añade reconciliación de operaciones interrumpidas, validación de rutas durante el descubrimiento del catálogo y rechazo de enlaces simbólicos y junctions de Windows en las rutas protegidas.
+
+La versión 0.11.0 todavía no está publicada. Antes de generar una distribución final deben completarse la revisión de cambios, la verificación de versiones y metadatos, y las pruebas del instalador en un entorno limpio.

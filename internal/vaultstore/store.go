@@ -21,6 +21,10 @@ var (
 // Exists reports whether path exists. Non-regular files are rejected rather
 // than treated as a vault.
 func Exists(path string) (bool, error) {
+	if err := ValidatePath(path); err != nil {
+		return false, fmt.Errorf("validar ruta de bóveda: %w", err)
+	}
+
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -37,6 +41,10 @@ func Exists(path string) (bool, error) {
 // Read returns the encrypted envelope only. It rejects symlinks, non-regular
 // files, and files over the configured size limit.
 func Read(path string) ([]byte, error) {
+	if err := ValidatePath(path); err != nil {
+		return nil, fmt.Errorf("validar ruta de bóveda: %w", err)
+	}
+
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, fmt.Errorf("abrir bóveda: %w", err)
@@ -72,6 +80,10 @@ func Read(path string) ([]byte, error) {
 // the same directory, flushes it, and renames it into place. It refuses to
 // replace an existing vault. The caller must serialize concurrent operations.
 func CreateNewAtomic(path string, data []byte) error {
+	if err := ValidatePath(path); err != nil {
+		return fmt.Errorf("validar ruta antes de crear bóveda: %w", err)
+	}
+
 	if len(data) == 0 || len(data) > MaxEnvelopeBytes {
 		return ErrTooLarge
 	}
@@ -79,6 +91,9 @@ func CreateNewAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("crear directorio de bóveda: %w", err)
+	}
+	if err := ValidatePath(path); err != nil {
+		return fmt.Errorf("validar ruta tras crear directorio: %w", err)
 	}
 	if err := restrictExistingPath(dir, true); err != nil {
 		return fmt.Errorf("proteger directorio de bóveda: %w", err)
@@ -142,6 +157,10 @@ func CreateNewAtomic(path string, data []byte) error {
 // create a new vault; use CreateNewAtomic for first-time creation.
 // The caller must serialize concurrent vault mutations.
 func ReplaceAtomic(path string, data []byte) error {
+	if err := ValidatePath(path); err != nil {
+		return fmt.Errorf("validar ruta antes de reemplazar bóveda: %w", err)
+	}
+
 	if len(data) == 0 || len(data) > MaxEnvelopeBytes {
 		return ErrTooLarge
 	}

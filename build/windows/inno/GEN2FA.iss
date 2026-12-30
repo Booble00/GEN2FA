@@ -1,8 +1,8 @@
 [Setup]
 AppId={{D2D96CA3-11BA-4C3B-AE2A-4E91CC1E76AB}}
 AppName=GEN2FA
-AppVersion=0.10.0
-AppVerName=GEN2FA 0.10.0
+AppVersion=0.11.0
+AppVerName=GEN2FA 0.11.0
 AppPublisher=GEN2FA
 AppCopyright=Copyright (C) 2026 GEN2FA
 
@@ -16,10 +16,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
 OutputDir=..\..\..\bin
-OutputBaseFilename=GEN2FA-Setup-0.10.0-x64
+OutputBaseFilename=GEN2FA-Setup-0.11.0-x64
 
 SetupIconFile=..\..\..\build\windows\icon.ico
-UninstallDisplayName=GEN2FA 0.10.0
+UninstallDisplayName=GEN2FA 0.11.0
 UninstallDisplayIcon={app}\GEN2FA.exe
 
 WizardStyle=modern
@@ -33,11 +33,11 @@ RestartApplications=no
 Uninstallable=yes
 SetupLogging=yes
 
-VersionInfoVersion=0.10.0.0
+VersionInfoVersion=0.11.0.0
 VersionInfoCompany=GEN2FA
 VersionInfoDescription=Instalador de GEN2FA
 VersionInfoProductName=GEN2FA
-VersionInfoProductVersion=0.10.0.0
+VersionInfoProductVersion=0.11.0.0
 
 [Languages]
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
@@ -58,6 +58,11 @@ Name: "{autodesktop}\GEN2FA"; Filename: "{app}\GEN2FA.exe"; WorkingDir: "{app}";
 Filename: "{app}\GEN2FA.exe"; Description: "Iniciar GEN2FA"; Flags: postinstall nowait skipifsilent
 
 [Code]
+function WinGetFileAttributes(const FileName: String): DWORD;
+external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function WinGetLastError: DWORD;
+external 'GetLastError@kernel32.dll stdcall';
 
 function IsUsableWebView2Version(const Version: String): Boolean;
 begin
@@ -241,37 +246,124 @@ begin
   Log('SHA-256: ' + BackupHash);
 end;
 
+procedure BackupDirectory(const SourceDir, TargetDir: String;
+  const IsDataRoot: Boolean; var ErrorMessage: String);
+var
+  FindRec: TFindRec;
+  SourcePath: String;
+  TargetPath: String;
+  SearchError: DWORD;
+begin
+  if ErrorMessage <> '' then
+    Exit;
+
+  if not ForceDirectories(TargetDir) then
+  begin
+    ErrorMessage := 'No se pudo crear el directorio de respaldo: ' + TargetDir;
+    Exit;
+  end;
+
+  if not FindFirst(AddBackslash(SourceDir) + '*', FindRec) then
+  begin
+    SearchError := WinGetLastError;
+    if SearchError <> 2 then
+      ErrorMessage := 'No se pudo enumerar el directorio de datos: ' + SourceDir;
+    Exit;
+  end;
+
+  try
+    repeat
+      if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+      begin
+        SourcePath := AddBackslash(SourceDir) + FindRec.Name;
+        TargetPath := AddBackslash(TargetDir) + FindRec.Name;
+
+        if (FindRec.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+        begin
+          ErrorMessage :=
+            'Se detecto un enlace simbolico o junction en los datos: ' + SourcePath;
+        end
+        else if IsDataRoot and (CompareText(FindRec.Name, 'installer-backups') = 0) then
+        begin
+          Log('Se omite el directorio de respaldos anteriores: ' + SourcePath);
+        end
+        else if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          BackupDirectory(SourcePath, TargetPath, False, ErrorMessage);
+        end
+        else
+        begin
+          if not BackupOneFile(SourcePath, TargetPath, SourcePath, ErrorMessage) then
+            Exit;
+        end;
+      end;
+
+      if ErrorMessage <> '' then
+        Exit;
+    until not FindNext(FindRec);
+    SearchError := WinGetLastError;
+    if SearchError <> 18 then
+      ErrorMessage := 'No se pudo completar la enumeracion del directorio: ' + SourceDir;
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
 procedure BackupUserData;
 var
   DataDir: String;
-  VaultFile: String;
-  SecurityFile: String;
   BackupRoot: String;
   BackupDir: String;
   Timestamp: String;
   ErrorMessage: String;
   Suffix: Integer;
+  DataAttributes: DWORD;
+  BackupAttributes: DWORD;
+  WinError: DWORD;
 begin
   DataDir := ExpandConstant('{userappdata}\GEN2FA');
 
-  VaultFile := AddBackslash(DataDir) + 'vault.g2fa';
-  SecurityFile := AddBackslash(DataDir) + 'security-settings.json';
-
-  if (not FileExists(VaultFile)) and (not FileExists(SecurityFile)) then
+  DataAttributes := WinGetFileAttributes(DataDir);
+  if DataAttributes = $FFFFFFFF then
   begin
-    Log('No existen archivos de datos previos. Se omite el respaldo.');
-    Exit;
+    WinError := WinGetLastError;
+    if (WinError = 2) or (WinError = 3) then
+    begin
+      Log('No existe un directorio de datos previo. Se omite el respaldo.');
+      Exit;
+    end;
+    RaiseException('No se pudo inspeccionar el directorio de datos de GEN2FA.');
   end;
+
+  if (DataAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+    RaiseException('El directorio de datos es un enlace o junction. Instalacion cancelada.');
+
+  if (DataAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+    RaiseException('La ruta de datos de GEN2FA no es un directorio.');
 
   BackupRoot := AddBackslash(DataDir) + 'installer-backups';
 
+  if not DirExists(BackupRoot) then
+  begin
+    if FileExists(BackupRoot) or not CreateDir(BackupRoot) then
+      RaiseException('No se pudo crear el directorio de respaldos.');
+  end;
+
+  BackupAttributes := WinGetFileAttributes(BackupRoot);
+  if BackupAttributes = $FFFFFFFF then
+    RaiseException('No se pudo inspeccionar el directorio de respaldos.');
+
+  if (BackupAttributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+    RaiseException('El directorio de respaldos es un enlace o junction.');
+
+  if (BackupAttributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+    RaiseException('La ruta de respaldos no es un directorio.');
+
   Timestamp := GetDateTimeString('yyyymmdd-hhnnss', '-', ':');
-
   BackupDir := AddBackslash(BackupRoot) + 'pre-install-' + Timestamp;
-
   Suffix := 0;
 
-  while DirExists(BackupDir) do
+  while DirExists(BackupDir) or FileExists(BackupDir) do
   begin
     Suffix := Suffix + 1;
     BackupDir :=
@@ -279,24 +371,14 @@ begin
       'pre-install-' + Timestamp + '-' + IntToStr(Suffix);
   end;
 
-  if not ForceDirectories(BackupDir) then
-    RaiseException('No se pudo crear el directorio de respaldo de GEN2FA.');
+  if not CreateDir(BackupDir) then
+    RaiseException('No se pudo crear el destino del respaldo.');
 
   ErrorMessage := '';
+  BackupDirectory(DataDir, BackupDir, True, ErrorMessage);
 
-  if not BackupOneFile(
-    VaultFile,
-    AddBackslash(BackupDir) + 'vault.g2fa',
-    'la boveda cifrada',
-    ErrorMessage) then
+  if ErrorMessage <> '' then
     RaiseException(ErrorMessage);
 
-  if not BackupOneFile(
-    SecurityFile,
-    AddBackslash(BackupDir) + 'security-settings.json',
-    'las preferencias de seguridad',
-    ErrorMessage) then
-    RaiseException(ErrorMessage);
-
-  Log('Respaldo de usuario completado: ' + BackupDir);
+  Log('Respaldo completo de GEN2FA verificado: ' + BackupDir);
 end;

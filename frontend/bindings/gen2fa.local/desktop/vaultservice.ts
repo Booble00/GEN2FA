@@ -59,12 +59,18 @@ export function CreateGroup(name: string, icon: string): $CancellablePromise<$mo
 }
 
 /**
- * CreateVault prepares a new encrypted empty vault but does not write it yet.
- * The returned recovery code is shown once to the user. Persistence only takes
- * place after ConfirmRecoverySaved is called from the confirmation UI.
+ * CreateVault creates the legacy/default vault when no other selection is active.
  */
 export function CreateVault(masterPassword: string): $CancellablePromise<string> {
     return $Call.ByID(426481523, masterPassword);
+}
+
+/**
+ * CreateVaultWithName registers a new independent vault before persisting its
+ * encrypted pending creation record.
+ */
+export function CreateVaultWithName(name: string, masterPassword: string): $CancellablePromise<string> {
+    return $Call.ByID(3720269024, name, masterPassword);
 }
 
 export function DeleteAccount(id: string): $CancellablePromise<void> {
@@ -84,6 +90,14 @@ export function DeleteAccounts(ids: string[] | null): $CancellablePromise<void> 
  */
 export function DeleteGroup(id: string): $CancellablePromise<void> {
     return $Call.ByID(416068617, id);
+}
+
+/**
+ * DeleteVaults removes one or more ready vaults using a durable deletion journal.
+ * Pending creations are never deleted through this operation.
+ */
+export function DeleteVaults(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(2967112955, ids);
 }
 
 /**
@@ -117,8 +131,34 @@ export function ListGroups(): $CancellablePromise<$models.GroupView[] | null> {
     return $Call.ByID(3503355141);
 }
 
+/**
+ * ListVaults returns display-safe metadata for all registered vaults.
+ */
+export function ListVaults(): $CancellablePromise<$models.VaultInfo[] | null> {
+    return $Call.ByID(2884903628);
+}
+
 export function Lock(): $CancellablePromise<void> {
     return $Call.ByID(337357262);
+}
+
+/**
+ * RenameVault changes only catalog metadata, never the encrypted vault file.
+ */
+export function RenameVault(id: string, name: string): $CancellablePromise<void> {
+    return $Call.ByID(2411141289, id, name);
+}
+
+export function ResumePendingSetup(masterPassword: string): $CancellablePromise<string> {
+    return $Call.ByID(1496740570, masterPassword);
+}
+
+/**
+ * SelectVault persists the selection and clears the previous session before
+ * allowing the caller to unlock the selected vault.
+ */
+export function SelectVault(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2605194843, id);
 }
 
 export function SetAccountFavorite(id: string, favorite: boolean): $CancellablePromise<void> {
