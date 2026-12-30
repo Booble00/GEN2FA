@@ -291,4 +291,4 @@ La rama de desarrollo v0.11.0 incorpora gestión de múltiples bóvedas cifradas
 
 El almacenamiento añade reconciliación de operaciones interrumpidas, validación de rutas durante el descubrimiento del catálogo y rechazo de enlaces simbólicos y junctions de Windows en las rutas protegidas.
 
-La versión 0.11.0 todavía no está publicada. Antes de generar una distribución final deben completarse la revisión de cambios, la verificación de versiones y metadatos, y las pruebas del instalador en un entorno limpio.
+La versión 0.11.0 está publicada como distribución para Windows, con instalador y paquete portable. El código está etiquetado como v0.11.0 y su integración en main está pendiente de revisión y aprobación del Pull Request.
