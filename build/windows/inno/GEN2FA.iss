@@ -319,14 +319,14 @@ var
   Suffix: Integer;
   DataAttributes: DWORD;
   BackupAttributes: DWORD;
-  WinError: DWORD;
+  WinError: LongInt;
 begin
   DataDir := ExpandConstant('{userappdata}\GEN2FA');
 
   DataAttributes := WinGetFileAttributes(DataDir);
   if DataAttributes = $FFFFFFFF then
   begin
-    WinError := WinGetLastError;
+    WinError := DLLGetLastError;
     if (WinError = 2) or (WinError = 3) then
     begin
       Log('No existe un directorio de datos previo. Se omite el respaldo.');

@@ -1521,7 +1521,11 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose, startAtManager,
       setRecoveryCode('')
       setSavedConfirmed(false)
       await onRefresh()
-      setStep(status.vaultExists ? 'unlock' : 'create')
+      const refreshedStatus = await VaultService.GetStatus()
+      if (refreshedStatus === null) {
+        throw new Error('No se pudo consultar el estado actualizado de la bóveda.')
+      }
+      setStep(refreshedStatus.vaultExists ? 'unlock' : 'create')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo cancelar la configuracion pendiente.')
     } finally {

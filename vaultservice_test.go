@@ -1218,3 +1218,79 @@ func TestVaultServiceRetriesDeletionRecoveryAfterFilesystemError(t *testing.T) {
 		t.Fatal("la entrada deleting permaneció tras completar la recuperación")
 	}
 }
+func TestVaultServiceCancelNamedPendingRestoresPreviousVaultAfterRestart(t *testing.T) {
+	configDir := t.TempDir()
+
+	first := newVaultServiceAt(configDir)
+
+	if _, err := first.CreateVault(testMasterPassword); err != nil {
+		t.Fatalf("crear bóveda principal: %v", err)
+	}
+	if err := first.ConfirmRecoverySaved(); err != nil {
+		t.Fatalf("confirmar bóveda principal: %v", err)
+	}
+
+	if _, err := first.CreateVaultWithName("Temporal", testMasterPassword); err != nil {
+		t.Fatalf("iniciar creación de bóveda secundaria: %v", err)
+	}
+
+	if err := first.ServiceShutdown(); err != nil {
+		t.Fatalf("cerrar primera instancia: %v", err)
+	}
+
+	second := newVaultServiceAt(configDir)
+	defer second.ServiceShutdown()
+
+	before := second.GetStatus()
+	if !before["setupPending"] || before["vaultExists"] {
+		t.Fatalf("se esperaba una creación pendiente sin archivo definitivo: %#v", before)
+	}
+
+	beforeVaults, err := second.ListVaults()
+	if err != nil {
+		t.Fatalf("listar bóvedas antes de cancelar: %v", err)
+	}
+	if len(beforeVaults) != 2 {
+		t.Fatalf("la bóveda principal debe conservarse junto a la pendiente: %#v", beforeVaults)
+	}
+
+	foundMain := false
+	foundPending := false
+	for _, vault := range beforeVaults {
+		if vault.Name == "Bóveda principal" && vault.Status == vaultcatalog.StatusReady {
+			foundMain = true
+		}
+		if vault.Name == "Temporal" && vault.Status == vaultcatalog.StatusCreating {
+			foundPending = true
+		}
+	}
+	if !foundMain || !foundPending {
+		t.Fatalf("el catálogo no conserva ambas entradas esperadas: %#v", beforeVaults)
+	}
+
+	if err := second.CancelPendingSetup(); err != nil {
+		t.Fatalf("cancelar creación pendiente tras reiniciar: %v", err)
+	}
+
+	after := second.GetStatus()
+	if after["setupPending"] || !after["vaultExists"] || after["unlocked"] {
+		t.Fatalf("estado inesperado después de cancelar: %#v", after)
+	}
+
+	vaults, err := second.ListVaults()
+	if err != nil {
+		t.Fatalf("listar bóvedas después de cancelar: %v", err)
+	}
+	if len(vaults) != 1 || vaults[0].Name != "Bóveda principal" {
+		t.Fatalf("la bóveda anterior no se conservó correctamente: %#v", vaults)
+	}
+
+	if err := second.UnlockWithPassword(testMasterPassword); err != nil {
+		t.Fatalf("desbloquear la bóveda principal restaurada: %v", err)
+	}
+
+	finalStatus := second.GetStatus()
+	if !finalStatus["vaultExists"] || !finalStatus["unlocked"] || finalStatus["setupPending"] {
+		t.Fatalf("estado final inesperado: %#v", finalStatus)
+	}
+}
