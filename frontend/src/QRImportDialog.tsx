@@ -304,7 +304,7 @@ export default function QRImportDialog({
         <div className="modal-icon">▦</div>
 
         <div className="feature-kicker">
-          CENTRO DE MIGRACIÓN · GEN2FA 0.10.0
+          CENTRO DE MIGRACIÓN · GEN2FA 0.11.0
         </div>
 
         <h2 id="qr-import-title">Importar autenticadores</h2>

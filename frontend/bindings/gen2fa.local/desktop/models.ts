@@ -130,3 +130,11 @@ export interface SecuritySettings {
     "idleDetectionAvailable": boolean;
     "warning"?: string;
 }
+
+export interface VaultInfo {
+    "id": string;
+    "name": string;
+    "status": string;
+    "createdAt": string;
+    "active": boolean;
+}

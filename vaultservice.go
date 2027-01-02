@@ -21,7 +21,9 @@ import (
 
 	"gen2fa.local/desktop/internal/backupfile"
 	"gen2fa.local/desktop/internal/otp"
+	"gen2fa.local/desktop/internal/vaultcatalog"
 	"gen2fa.local/desktop/internal/vaultcrypto"
+	"gen2fa.local/desktop/internal/vaultpending"
 	"gen2fa.local/desktop/internal/vaultstore"
 )
 
@@ -37,6 +39,7 @@ var (
 
 const (
 	vaultPayloadVersion       = 2
+	legacyVaultID             = "legacy"
 	legacyVaultPayloadVersion = 1
 	maxAccounts               = 2000
 	maxAccountField           = 128
@@ -97,15 +100,26 @@ type AccountView struct {
 	Tags             []string `json:"tags"`
 }
 
+type VaultInfo struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+	Active    bool      `json:"active"`
+}
+
 // VaultService is the only bridge between the UI and the encrypted vault.
 // Plaintext, the DEK, and the serialized envelope remain inside Go memory.
 type VaultService struct {
-	mu              sync.Mutex
-	configDir       string
-	pendingEnvelope []byte
-	sessionPayload  []byte
-	sessionDEK      []byte
-	sessionEnvelope []byte
+	mu                  sync.Mutex
+	configDir           string
+	activeVaultID       string
+	pendingEnvelope     []byte
+	pendingRecoveryData []byte
+	pendingStorageID    string
+	sessionPayload      []byte
+	sessionDEK          []byte
+	sessionEnvelope     []byte
 }
 
 func NewVaultService() *VaultService {
@@ -114,7 +128,494 @@ func NewVaultService() *VaultService {
 }
 
 func newVaultServiceAt(configDir string) *VaultService {
-	return &VaultService{configDir: configDir}
+	return &VaultService{configDir: configDir, activeVaultID: legacyVaultID}
+}
+
+// catalogFileName is stored beside the legacy vault.
+const catalogFileName = "vault-catalog.json"
+
+func vaultFilePath(configDir, id string) (string, error) {
+	if configDir == "" {
+		return "", errStorageUnavailable
+	}
+	if id == "" {
+		id = legacyVaultID
+	}
+	if !vaultcatalog.ValidID(id) {
+		return "", vaultcatalog.ErrInvalidID
+	}
+
+	root := filepath.Join(configDir, "GEN2FA")
+	if id == legacyVaultID {
+		return filepath.Join(root, "vault.g2fa"), nil
+	}
+	return filepath.Join(root, "vaults", id, "vault.g2fa"), nil
+}
+
+// loadCatalogLocked migrates existing vault files and reconciles interrupted
+// catalog/pending operations. The caller must hold s.mu.
+func (s *VaultService) loadCatalogLocked() (vaultcatalog.Catalog, error) {
+	if s.configDir == "" {
+		return vaultcatalog.Catalog{}, errStorageUnavailable
+	}
+
+	catalogPath := filepath.Join(s.configDir, "GEN2FA", catalogFileName)
+	catalog, existed, err := vaultcatalog.Load(catalogPath)
+	if err != nil {
+		return vaultcatalog.Catalog{}, fmt.Errorf("cargar catálogo de bóvedas: %w", err)
+	}
+	if !existed {
+		catalog = vaultcatalog.New()
+	}
+
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return vaultcatalog.Catalog{}, fmt.Errorf("listar creaciones pendientes: %w", err)
+	}
+
+	for _, id := range pendingIDs {
+		if id == s.pendingStorageID && len(s.pendingEnvelope) > 0 {
+			continue
+		}
+		if _, err := vaultpending.Reconcile(s.configDir, id); err != nil {
+			return vaultcatalog.Catalog{}, fmt.Errorf("reconciliar bóveda %s: %w", id, err)
+		}
+	}
+
+	pendingIDs, err = vaultpending.List(s.configDir)
+	if err != nil {
+		return vaultcatalog.Catalog{}, err
+	}
+
+	changed := !existed
+
+	addExisting := func(id, name string) error {
+		finalPath, err := vaultFilePath(s.configDir, id)
+		if err != nil {
+			return err
+		}
+		if err := vaultstore.ValidatePath(finalPath); err != nil {
+			return err
+		}
+		if _, found := catalog.Find(id); found {
+			return nil
+		}
+		exists, err := vaultstore.Exists(finalPath)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
+
+		info, err := os.Lstat(finalPath)
+		if err != nil {
+			return err
+		}
+		entry, err := vaultcatalog.NewEntry(id, name, info.ModTime())
+		if err != nil {
+			return err
+		}
+		if err := catalog.Add(entry); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	}
+
+	// Migrate the original v0.10 vault without moving or rewriting it.
+	if err := addExisting(legacyVaultID, "Bóveda principal"); err != nil {
+		return vaultcatalog.Catalog{}, fmt.Errorf("migrar bóveda heredada: %w", err)
+	}
+
+	// Discover already-created independent vaults.
+	vaultsDir := filepath.Join(s.configDir, "GEN2FA", "vaults")
+	if err := vaultstore.ValidatePath(vaultsDir); err != nil {
+		return vaultcatalog.Catalog{}, err
+	}
+	dirs, readErr := os.ReadDir(vaultsDir)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return vaultcatalog.Catalog{}, fmt.Errorf("listar directorios de bóvedas: %w", readErr)
+	}
+	for _, dir := range dirs {
+		id := dir.Name()
+		if !vaultcatalog.ValidID(id) || id == legacyVaultID {
+			continue
+		}
+		vaultDir := filepath.Join(vaultsDir, id)
+		if err := vaultstore.ValidatePath(vaultDir); err != nil {
+			return vaultcatalog.Catalog{}, fmt.Errorf("validar directorio de bóveda %s: %w", id, err)
+		}
+		if !dir.IsDir() {
+			continue
+		}
+		if err := addExisting(id, "Bóveda "+id); err != nil {
+			return vaultcatalog.Catalog{}, fmt.Errorf("descubrir bóveda %s: %w", id, err)
+		}
+	}
+
+	// A pending independent vault must also have a catalog entry.
+	for _, id := range pendingIDs {
+		if id == legacyVaultID {
+			continue
+		}
+		if _, found := catalog.Find(id); found {
+			continue
+		}
+		entry, err := vaultcatalog.NewPendingEntry(id, "Bóveda "+id, time.Now().UTC())
+		if err != nil {
+			return vaultcatalog.Catalog{}, err
+		}
+		if err := catalog.Add(entry); err != nil {
+			return vaultcatalog.Catalog{}, err
+		}
+		changed = true
+	}
+
+	// Complete catalog updates interrupted after the encrypted file commit.
+	for _, entry := range append([]vaultcatalog.Entry(nil), catalog.Vaults...) {
+		finalPath, err := vaultFilePath(s.configDir, entry.ID)
+		if err != nil {
+			return vaultcatalog.Catalog{}, err
+		}
+		exists, err := vaultstore.Exists(finalPath)
+		if err != nil {
+			return vaultcatalog.Catalog{}, err
+		}
+
+		if entry.Status == vaultcatalog.StatusDeleting {
+			if err := vaultstore.Delete(finalPath); err != nil {
+				return vaultcatalog.Catalog{}, fmt.Errorf("completar eliminación de bóveda %s: %w", entry.ID, err)
+			}
+			if err := catalog.RemoveDeleting(entry.ID); err != nil {
+				return vaultcatalog.Catalog{}, fmt.Errorf("retirar eliminación de bóveda %s del catálogo: %w", entry.ID, err)
+			}
+			changed = true
+			continue
+		}
+
+		if entry.Status == vaultcatalog.StatusCreating {
+			if exists {
+				if err := catalog.MarkReady(entry.ID); err != nil {
+					return vaultcatalog.Catalog{}, err
+				}
+				changed = true
+				if catalog.ActiveVaultID == "" {
+					if err := catalog.SetActive(entry.ID); err == nil {
+						changed = true
+					}
+				}
+			} else if !containsString(pendingIDs, entry.ID) {
+				if err := catalog.RemovePending(entry.ID); err != nil {
+					return vaultcatalog.Catalog{}, err
+				}
+				changed = true
+			}
+		} else if !exists {
+			return vaultcatalog.Catalog{}, fmt.Errorf(
+				"%w: falta el archivo de la bóveda %s",
+				vaultcatalog.ErrInvalidCatalog,
+				entry.ID,
+			)
+		}
+	}
+
+	// Choose a valid default only when the catalog has no active selection.
+	if catalog.ActiveVaultID == "" {
+		selected := ""
+		for _, entry := range catalog.Vaults {
+			if entry.Status == vaultcatalog.StatusReady && entry.ID == legacyVaultID {
+				selected = entry.ID
+				break
+			}
+		}
+		if selected == "" {
+			for _, entry := range catalog.Vaults {
+				if entry.Status == vaultcatalog.StatusReady {
+					selected = entry.ID
+					break
+				}
+			}
+		}
+		if selected != "" {
+			if err := catalog.SetActive(selected); err != nil {
+				return vaultcatalog.Catalog{}, err
+			}
+			changed = true
+		}
+	}
+
+	if err := catalog.Validate(); err != nil {
+		return vaultcatalog.Catalog{}, err
+	}
+	if changed {
+		if err := vaultcatalog.Save(catalogPath, catalog); err != nil {
+			return vaultcatalog.Catalog{}, fmt.Errorf("guardar catálogo: %w", err)
+		}
+	}
+
+	// A single pending operation takes precedence while it is being resumed.
+	noSession := len(s.sessionPayload) == 0 &&
+		len(s.sessionDEK) == 0 &&
+		len(s.sessionEnvelope) == 0
+
+	if noSession && len(s.pendingEnvelope) == 0 {
+		if len(pendingIDs) == 1 {
+			s.activeVaultID = pendingIDs[0]
+		} else if catalog.ActiveVaultID != "" {
+			s.activeVaultID = catalog.ActiveVaultID
+		} else if s.activeVaultID == "" {
+			s.activeVaultID = legacyVaultID
+		}
+	}
+
+	return catalog, nil
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+// ListVaults returns display-safe metadata for all registered vaults.
+func (s *VaultService) ListVaults() ([]VaultInfo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]VaultInfo, 0, len(catalog.Vaults))
+	for _, entry := range catalog.Vaults {
+		result = append(result, VaultInfo{
+			ID:        entry.ID,
+			Name:      entry.Name,
+			Status:    entry.Status,
+			CreatedAt: entry.CreatedAt,
+			Active:    entry.ID == catalog.ActiveVaultID,
+		})
+	}
+	return result, nil
+}
+
+// RenameVault changes only catalog metadata, never the encrypted vault file.
+func (s *VaultService) RenameVault(id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return err
+	}
+	entry, found := catalog.Find(id)
+	if !found {
+		return vaultcatalog.ErrNotFound
+	}
+	if entry.Status != vaultcatalog.StatusReady {
+		return vaultcatalog.ErrVaultNotReady
+	}
+	if err := catalog.Rename(id, name); err != nil {
+		return err
+	}
+	return vaultcatalog.Save(filepath.Join(s.configDir, "GEN2FA", catalogFileName), catalog)
+}
+
+// DeleteVaults removes one or more ready vaults using a durable deletion journal.
+// Pending creations are never deleted through this operation.
+func (s *VaultService) DeleteVaults(ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(ids) == 0 {
+		return errors.New("selecciona al menos una bóveda para eliminar")
+	}
+	if len(ids) > vaultcatalog.MaxVaults {
+		return vaultcatalog.ErrCatalogFull
+	}
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return err
+	}
+
+	if len(s.pendingEnvelope) > 0 || len(s.pendingRecoveryData) > 0 || s.pendingStorageID != "" {
+		return errors.New("reanuda o cancela la creación pendiente antes de eliminar bóvedas")
+	}
+
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return fmt.Errorf("comprobar creaciones pendientes: %w", err)
+	}
+	if len(pendingIDs) > 0 {
+		return errors.New("reanuda o cancela las creaciones pendientes antes de eliminar bóvedas")
+	}
+
+	selected := make(map[string]bool, len(ids))
+
+	// Validate the entire batch before changing the catalog or deleting files.
+	for _, id := range ids {
+		if !vaultcatalog.ValidID(id) {
+			return vaultcatalog.ErrInvalidID
+		}
+		if selected[id] {
+			return fmt.Errorf("identificador de bóveda duplicado: %s", id)
+		}
+		selected[id] = true
+
+		entry, found := catalog.Find(id)
+		if !found {
+			return fmt.Errorf("bóveda %s: %w", id, vaultcatalog.ErrNotFound)
+		}
+		if entry.Status != vaultcatalog.StatusReady {
+			return fmt.Errorf("bóveda %s: %w", id, vaultcatalog.ErrVaultNotReady)
+		}
+
+		path, err := vaultFilePath(s.configDir, id)
+		if err != nil {
+			return err
+		}
+		exists, err := vaultstore.Exists(path)
+		if err != nil {
+			return fmt.Errorf("comprobar bóveda %s: %w", id, err)
+		}
+		if !exists {
+			return fmt.Errorf("bóveda %s: %w", id, errVaultNotFound)
+		}
+	}
+
+	deletingActive := selected[catalog.ActiveVaultID] || selected[s.activeVaultID]
+	fallbackID := ""
+
+	if deletingActive {
+		// Prefer the catalog's current active vault if it survives the batch.
+		for _, entry := range catalog.Vaults {
+			if entry.Status != vaultcatalog.StatusReady || selected[entry.ID] {
+				continue
+			}
+			if entry.ID == catalog.ActiveVaultID {
+				fallbackID = entry.ID
+				break
+			}
+			if fallbackID == "" {
+				fallbackID = entry.ID
+			}
+		}
+
+		if err := catalog.ClearActive(); err != nil {
+			return err
+		}
+	}
+
+	// Persist the deletion journal before touching encrypted files.
+	for _, id := range ids {
+		if err := catalog.MarkDeleting(id); err != nil {
+			return fmt.Errorf("preparar eliminación de bóveda %s: %w", id, err)
+		}
+	}
+
+	if fallbackID != "" {
+		if err := catalog.SetActive(fallbackID); err != nil {
+			return fmt.Errorf("seleccionar bóveda alternativa: %w", err)
+		}
+	}
+
+	catalogPath := filepath.Join(s.configDir, "GEN2FA", catalogFileName)
+	if err := vaultcatalog.Save(catalogPath, catalog); err != nil {
+		return fmt.Errorf("registrar eliminación de bóvedas: %w", err)
+	}
+
+	if deletingActive {
+		s.clearSessionLocked()
+		if fallbackID != "" {
+			s.activeVaultID = fallbackID
+		} else {
+			// The legacy location remains the default path for a future creation.
+			s.activeVaultID = legacyVaultID
+		}
+	}
+
+	// Each completed file deletion is recorded independently. Any failure
+	// leaves remaining entries in StatusDeleting for startup reconciliation.
+	for _, id := range ids {
+		path, err := vaultFilePath(s.configDir, id)
+		if err != nil {
+			return err
+		}
+		if err := vaultstore.Delete(path); err != nil {
+			return fmt.Errorf("eliminar archivo cifrado de bóveda %s: %w", id, err)
+		}
+		if err := catalog.RemoveDeleting(id); err != nil {
+			return fmt.Errorf("actualizar catálogo tras eliminar bóveda %s: %w", id, err)
+		}
+		if err := vaultcatalog.Save(catalogPath, catalog); err != nil {
+			return fmt.Errorf("guardar catálogo tras eliminar bóveda %s: %w", id, err)
+		}
+	}
+
+	return nil
+}
+
+// SelectVault persists the selection and clears the previous session before
+// allowing the caller to unlock the selected vault.
+func (s *VaultService) SelectVault(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return err
+	}
+
+	if len(s.pendingEnvelope) > 0 || len(s.pendingRecoveryData) > 0 {
+		return errors.New("reanuda o cancela la creación pendiente antes de cambiar de bóveda")
+	}
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return err
+	}
+	if len(pendingIDs) > 0 {
+		return errors.New("reanuda o cancela la creación pendiente antes de cambiar de bóveda")
+	}
+
+	entry, found := catalog.Find(id)
+	if !found {
+		return vaultcatalog.ErrNotFound
+	}
+	if entry.Status != vaultcatalog.StatusReady {
+		return vaultcatalog.ErrVaultNotReady
+	}
+
+	finalPath, err := vaultFilePath(s.configDir, id)
+	if err != nil {
+		return err
+	}
+	exists, err := vaultstore.Exists(finalPath)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errVaultNotFound
+	}
+
+	if catalog.ActiveVaultID == id && s.activeVaultID == id {
+		return nil
+	}
+	if err := catalog.SetActive(id); err != nil {
+		return err
+	}
+	if err := vaultcatalog.Save(filepath.Join(s.configDir, "GEN2FA", catalogFileName), catalog); err != nil {
+		return fmt.Errorf("persistir selección de bóveda: %w", err)
+	}
+
+	s.clearSessionLocked()
+	s.activeVaultID = id
+	return nil
 }
 
 // GetStatus reports non-sensitive vault state. It never returns file paths,
@@ -123,10 +624,16 @@ func (s *VaultService) GetStatus() map[string]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	_, catalogErr := s.loadCatalogLocked()
+	pendingIDs, pendingErr := vaultpending.List(s.configDir)
+
+	storageReady := catalogErr == nil && pendingErr == nil
 	path, pathErr := s.vaultPath()
 	vaultExists := false
-	storageReady := pathErr == nil
-	if pathErr == nil {
+
+	if pathErr != nil {
+		storageReady = false
+	} else {
 		var err error
 		vaultExists, err = vaultstore.Exists(path)
 		if err != nil {
@@ -134,29 +641,110 @@ func (s *VaultService) GetStatus() map[string]bool {
 		}
 	}
 
+	setupPending := len(s.pendingEnvelope) > 0 ||
+		len(s.pendingRecoveryData) > 0 ||
+		len(pendingIDs) > 0
+
 	return map[string]bool{
 		"vaultExists":  vaultExists,
 		"unlocked":     len(s.sessionPayload) > 0 && len(s.sessionDEK) == 32,
-		"setupPending": len(s.pendingEnvelope) > 0,
+		"setupPending": setupPending,
 		"storageReady": storageReady,
 	}
 }
 
-// CreateVault prepares a new encrypted empty vault but does not write it yet.
-// The returned recovery code is shown once to the user. Persistence only takes
-// place after ConfirmRecoverySaved is called from the confirmation UI.
+// CreateVault creates the legacy/default vault when no other selection is active.
 func (s *VaultService) CreateVault(masterPassword string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.pendingEnvelope) > 0 {
-		return "", errors.New("ya hay una configuración de bóveda pendiente")
+	if _, err := s.loadCatalogLocked(); err != nil {
+		return "", err
 	}
-	if len(s.sessionPayload) > 0 {
+	id := s.activeVaultID
+	if id == "" {
+		id = legacyVaultID
+	}
+	return s.createVaultLocked(id, masterPassword)
+}
+
+// CreateVaultWithName registers a new independent vault before persisting its
+// encrypted pending creation record.
+func (s *VaultService) CreateVaultWithName(name, masterPassword string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return "", err
+	}
+	if len(s.sessionPayload) > 0 || len(s.sessionDEK) > 0 || len(s.sessionEnvelope) > 0 {
 		return "", errVaultAlreadyOpen
 	}
+	if len(s.pendingEnvelope) > 0 || len(s.pendingRecoveryData) > 0 {
+		return "", errors.New("ya hay una creación de bóveda pendiente")
+	}
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return "", err
+	}
+	if len(pendingIDs) > 0 {
+		return "", errors.New("reanuda o cancela la creación pendiente antes de crear otra bóveda")
+	}
 
-	path, err := s.vaultPath()
+	id, err := vaultcatalog.NewID()
+	if err != nil {
+		return "", err
+	}
+	entry, err := vaultcatalog.NewPendingEntry(id, name, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	if err := catalog.Add(entry); err != nil {
+		return "", err
+	}
+	catalogPath := filepath.Join(s.configDir, "GEN2FA", catalogFileName)
+	if err := vaultcatalog.Save(catalogPath, catalog); err != nil {
+		return "", fmt.Errorf("registrar nueva bóveda: %w", err)
+	}
+
+	previousID := s.activeVaultID
+	s.activeVaultID = id
+
+	recoveryCode, err := s.createVaultLocked(id, masterPassword)
+	if err != nil {
+		_ = vaultpending.Remove(s.configDir, id)
+		_ = catalog.RemovePending(id)
+		saveErr := vaultcatalog.Save(catalogPath, catalog)
+		s.activeVaultID = previousID
+		if saveErr != nil {
+			return "", fmt.Errorf("%v; además falló la limpieza del catálogo: %w", err, saveErr)
+		}
+		return "", err
+	}
+	return recoveryCode, nil
+}
+
+func (s *VaultService) createVaultLocked(storageID, masterPassword string) (string, error) {
+	if len(s.pendingEnvelope) > 0 || len(s.pendingRecoveryData) > 0 {
+		return "", errors.New("ya hay una configuración de bóveda pendiente")
+	}
+	if len(s.sessionPayload) > 0 || len(s.sessionDEK) > 0 || len(s.sessionEnvelope) > 0 {
+		return "", errVaultAlreadyOpen
+	}
+	if !vaultcatalog.ValidID(storageID) {
+		return "", vaultcatalog.ErrInvalidID
+	}
+
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return "", fmt.Errorf("comprobar creaciones pendientes: %w", err)
+	}
+	if len(pendingIDs) > 0 {
+		return "", errors.New("reanuda o cancela la creación pendiente antes de crear otra bóveda")
+	}
+
+	path, err := vaultFilePath(s.configDir, storageID)
 	if err != nil {
 		return "", err
 	}
@@ -182,7 +770,26 @@ func (s *VaultService) CreateVault(masterPassword string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.pendingEnvelope = envelope
+
+	recoveryData, err := vaultcrypto.SealPendingRecovery(envelope, recoveryCode, masterPassword)
+	if err != nil {
+		wipeBytes(envelope)
+		recoveryCode = ""
+		return "", fmt.Errorf("proteger clave de recuperación pendiente: %w", err)
+	}
+	defer wipeBytes(recoveryData)
+
+	if err := vaultpending.Save(s.configDir, storageID, envelope, recoveryData); err != nil {
+		wipeBytes(envelope)
+		recoveryCode = ""
+		return "", fmt.Errorf("persistir creación pendiente: %w", err)
+	}
+
+	s.pendingEnvelope = append([]byte(nil), envelope...)
+	s.pendingRecoveryData = append([]byte(nil), recoveryData...)
+	s.pendingStorageID = storageID
+	wipeBytes(envelope)
+
 	return recoveryCode, nil
 }
 
@@ -191,29 +798,170 @@ func (s *VaultService) ConfirmRecoverySaved() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(s.pendingEnvelope) == 0 {
+	if len(s.pendingEnvelope) == 0 ||
+		len(s.pendingRecoveryData) == 0 ||
+		s.pendingStorageID == "" {
 		return errNoPendingSetup
 	}
-	path, err := s.vaultPath()
-	if err != nil {
-		return err
+	if s.pendingStorageID != s.activeVaultID {
+		return errors.New("la creación pendiente no corresponde a la bóveda seleccionada")
 	}
-	if err := vaultstore.CreateNewAtomic(path, s.pendingEnvelope); err != nil {
+
+	storageID := s.pendingStorageID
+	serializedVault, recoveryData, err := vaultpending.Load(s.configDir, storageID)
+	if err != nil {
+		return fmt.Errorf("verificar creación pendiente: %w", err)
+	}
+	defer wipeBytes(serializedVault)
+	defer wipeBytes(recoveryData)
+
+	if !bytes.Equal(serializedVault, s.pendingEnvelope) ||
+		!bytes.Equal(recoveryData, s.pendingRecoveryData) {
+		return errors.New("los datos de la creación pendiente cambiaron; reanuda la operación")
+	}
+
+	if err := vaultpending.Commit(s.configDir, storageID); err != nil {
 		return fmt.Errorf("guardar bóveda cifrada: %w", err)
 	}
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return fmt.Errorf("actualizar catálogo tras guardar la bóveda: %w", err)
+	}
+	entry, found := catalog.Find(storageID)
+	if !found {
+		return fmt.Errorf("%w: la bóveda confirmada no está registrada", vaultcatalog.ErrInvalidCatalog)
+	}
+	if entry.Status == vaultcatalog.StatusCreating {
+		if err := catalog.MarkReady(storageID); err != nil {
+			return err
+		}
+	}
+	if err := catalog.SetActive(storageID); err != nil {
+		return err
+	}
+	if err := vaultcatalog.Save(filepath.Join(s.configDir, "GEN2FA", catalogFileName), catalog); err != nil {
+		return fmt.Errorf("persistir catálogo de bóvedas: %w", err)
+	}
+
+	if err := vaultpending.Remove(s.configDir, storageID); err != nil {
+		return fmt.Errorf("bóveda guardada, pero no se pudo retirar el estado temporal: %w", err)
+	}
+
 	wipeBytes(s.pendingEnvelope)
+	wipeBytes(s.pendingRecoveryData)
 	s.pendingEnvelope = nil
+	s.pendingRecoveryData = nil
+	s.pendingStorageID = ""
+	s.activeVaultID = storageID
 	return nil
 }
 
 func (s *VaultService) CancelPendingSetup() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return fmt.Errorf("comprobar creación pendiente: %w", err)
+	}
+
+	storageID := s.pendingStorageID
+	if storageID == "" && len(pendingIDs) > 0 {
+		storageID, err = s.selectPendingStorageIDLocked(pendingIDs)
+		if err != nil {
+			return err
+		}
+	}
+
+	if storageID != "" {
+		finalPath, err := vaultFilePath(s.configDir, storageID)
+		if err != nil {
+			return err
+		}
+		exists, err := vaultstore.Exists(finalPath)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return errors.New("la bóveda ya fue guardada; no se puede cancelar esta creación")
+		}
+		if err := vaultpending.Remove(s.configDir, storageID); err != nil {
+			return fmt.Errorf("cancelar creación pendiente: %w", err)
+		}
+	}
+
 	wipeBytes(s.pendingEnvelope)
+	wipeBytes(s.pendingRecoveryData)
 	s.pendingEnvelope = nil
+	s.pendingRecoveryData = nil
+	s.pendingStorageID = ""
+
+	catalog, err := s.loadCatalogLocked()
+	if err != nil {
+		return fmt.Errorf("actualizar catálogo tras cancelar: %w", err)
+	}
+	if catalog.ActiveVaultID != "" {
+		s.activeVaultID = catalog.ActiveVaultID
+	} else {
+		s.activeVaultID = legacyVaultID
+	}
 	return nil
 }
 
+func (s *VaultService) ResumePendingSetup(masterPassword string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, err := s.loadCatalogLocked(); err != nil {
+		return "", err
+	}
+
+	if len(s.sessionPayload) > 0 ||
+		len(s.sessionDEK) > 0 ||
+		len(s.sessionEnvelope) > 0 {
+		return "", errVaultAlreadyOpen
+	}
+
+	pendingIDs, err := vaultpending.List(s.configDir)
+	if err != nil {
+		return "", fmt.Errorf("buscar creación pendiente: %w", err)
+	}
+
+	storageID, err := s.selectPendingStorageIDLocked(pendingIDs)
+	if err != nil {
+		return "", err
+	}
+
+	serializedVault, recoveryData, err := vaultpending.Load(
+		s.configDir,
+		storageID,
+	)
+	if err != nil {
+		return "", fmt.Errorf("leer creación pendiente: %w", err)
+	}
+	defer wipeBytes(serializedVault)
+	defer wipeBytes(recoveryData)
+
+	recoveryCode, err := vaultcrypto.OpenPendingRecovery(
+		serializedVault,
+		recoveryData,
+		masterPassword,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	wipeBytes(s.pendingEnvelope)
+	wipeBytes(s.pendingRecoveryData)
+
+	s.pendingEnvelope = append([]byte(nil), serializedVault...)
+	s.pendingRecoveryData = append([]byte(nil), recoveryData...)
+	s.pendingStorageID = storageID
+	s.activeVaultID = storageID
+
+	return recoveryCode, nil
+}
 func (s *VaultService) UnlockWithPassword(masterPassword string) error {
 	return s.unlock(func(data []byte) ([]byte, []byte, error) {
 		return vaultcrypto.OpenWithPasswordAndKey(data, masterPassword)
@@ -230,11 +978,21 @@ func (s *VaultService) unlock(open func([]byte) ([]byte, []byte, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if _, err := s.loadCatalogLocked(); err != nil {
+		return err
+	}
+
 	if len(s.sessionPayload) > 0 || len(s.sessionDEK) > 0 {
 		return errVaultAlreadyOpen
 	}
-	if len(s.pendingEnvelope) > 0 {
-		return errors.New("termina o cancela primero la configuración pendiente")
+	pendingIDs, pendingErr := vaultpending.List(s.configDir)
+	if pendingErr != nil {
+		return fmt.Errorf("comprobar creaciones pendientes: %w", pendingErr)
+	}
+	if len(s.pendingEnvelope) > 0 ||
+		len(s.pendingRecoveryData) > 0 ||
+		len(pendingIDs) > 0 {
+		return errors.New("reanuda o cancela primero la configuración pendiente")
 	}
 	path, err := s.vaultPath()
 	if err != nil {
@@ -670,9 +1428,16 @@ func (s *VaultService) Lock() error {
 func (s *VaultService) ServiceShutdown() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.clearSessionLocked()
+
+	// The encrypted pending record must survive application shutdown.
 	wipeBytes(s.pendingEnvelope)
+	wipeBytes(s.pendingRecoveryData)
 	s.pendingEnvelope = nil
+	s.pendingRecoveryData = nil
+	s.pendingStorageID = ""
+
 	return nil
 }
 
@@ -692,13 +1457,92 @@ func (s *VaultService) requireUnlockedLocked() error {
 	return nil
 }
 
-func (s *VaultService) vaultPath() (string, error) {
-	if s.configDir == "" {
-		return "", fmt.Errorf("%w: no se pudo determinar el perfil del usuario", errStorageUnavailable)
+func (s *VaultService) setActiveVaultID(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id == "" {
+		return errors.New("identificador de bóveda vacío")
 	}
-	return filepath.Join(s.configDir, "GEN2FA", "vault.g2fa"), nil
+
+	if id != legacyVaultID {
+		if len(id) != 32 || strings.ToLower(id) != id {
+			return errors.New("identificador de bóveda no válido")
+		}
+		if _, err := hex.DecodeString(id); err != nil {
+			return errors.New("identificador de bóveda no válido")
+		}
+	}
+
+	currentID := s.activeVaultID
+	if currentID == "" {
+		currentID = legacyVaultID
+	}
+
+	if id == currentID {
+		return nil
+	}
+
+	pendingIDs, pendingErr := vaultpending.List(s.configDir)
+	if pendingErr != nil {
+		return fmt.Errorf("comprobar creaciones pendientes: %w", pendingErr)
+	}
+
+	if (len(s.pendingEnvelope) > 0 || len(s.pendingRecoveryData) > 0) &&
+		id != s.pendingStorageID {
+		return errors.New("reanuda o cancela primero la creación pendiente")
+	}
+
+	if len(pendingIDs) > 0 &&
+		(len(pendingIDs) != 1 || pendingIDs[0] != id) {
+		return errors.New("reanuda o cancela primero la creación pendiente")
+	}
+
+	if len(s.sessionPayload) > 0 ||
+		len(s.sessionDEK) > 0 ||
+		len(s.sessionEnvelope) > 0 {
+		return errors.New("bloquea y limpia la bóveda activa antes de cambiar")
+	}
+
+	s.activeVaultID = id
+	return nil
 }
 
+func (s *VaultService) vaultPath() (string, error) {
+	return vaultFilePath(s.configDir, s.activeVaultID)
+}
+
+func (s *VaultService) selectPendingStorageIDLocked(ids []string) (string, error) {
+	if len(ids) == 0 {
+		return "", errNoPendingSetup
+	}
+
+	if s.pendingStorageID != "" {
+		for _, id := range ids {
+			if id == s.pendingStorageID {
+				return id, nil
+			}
+		}
+		return "", errors.New("la creación pendiente en memoria ya no existe en disco")
+	}
+
+	currentID := s.activeVaultID
+	if currentID == "" {
+		currentID = legacyVaultID
+	}
+
+	for _, id := range ids {
+		if id == currentID {
+			return id, nil
+		}
+	}
+
+	if len(ids) == 1 {
+		return ids[0], nil
+	}
+
+	return "", errors.New("hay varias creaciones pendientes; no se puede elegir una automáticamente")
+}
 func validatePayload(payload []byte) error {
 	decoded, err := decodeVaultPayload(payload)
 	if err != nil {

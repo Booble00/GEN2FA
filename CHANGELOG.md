@@ -2,6 +2,29 @@
 
 Los cambios relevantes de GEN2FA se documentan en este archivo.
 
+## [0.11.0] - 2026-12-28
+
+### Añadido
+
+- Gestión de múltiples bóvedas cifradas independientes.
+- Creación de bóvedas con nombre, selección, renombrado y eliminación individual o múltiple.
+- Migración de la bóveda heredada al catálogo sin mover ni reescribir su archivo cifrado.
+- Recuperación de creaciones interrumpidas mediante un estado pendiente persistente.
+
+### Seguridad
+
+- Bloqueo y limpieza de la sesión activa antes de cambiar de bóveda.
+- Protección de los datos de recuperación pendientes mediante cifrado ligado a la contraseña maestra y a la identidad de la bóveda.
+- Registro durable de eliminaciones para recuperar operaciones interrumpidas.
+- Validación de rutas durante las operaciones de almacenamiento y el descubrimiento del catálogo.
+- Rechazo de enlaces simbólicos y junctions de Windows en las rutas protegidas.
+
+### Pruebas y fiabilidad
+
+- Pruebas de recuperación de creación y eliminación interrumpidas.
+- Pruebas de rechazo de rutas con enlaces simbólicos y junctions.
+- Prueba de regresión de VaultService para una bóveda registrada cuyo directorio se sustituye por una junction de Windows.
+- Validación completa mediante `go test ./...`, `go vet ./...` y compilación de producción del frontend.
 ## [0.10.0] - 2026-12-24
 
 ### Añadido

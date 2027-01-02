@@ -134,8 +134,10 @@ const emptyVaultState: VaultState = { vaultExists: false, unlocked: false, setup
 function App() {
   const [page, setPage] = useState<PageKey>('dashboard')
   const [dialog, setDialog] = useState<DialogKind>(null)
+  const [vaultManagerFromDashboard, setVaultManagerFromDashboard] = useState(false)
   const [query, setQuery] = useState('')
   const [vaultStatus, setVaultStatus] = useState<VaultState>(emptyVaultState)
+  const [activeVaultName, setActiveVaultName] = useState<string | null>(null)
   const [vaultStatusLoaded, setVaultStatusLoaded] = useState(false)
   const [accounts, setAccounts] = useState<AccountView[]>([])
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([])
@@ -150,6 +152,17 @@ function App() {
   const [accountsError, setAccountsError] = useState('')
   const [copyNotice, setCopyNotice] = useState('')
   const meta = pageMeta[page]
+
+  const refreshActiveVault = useCallback(async () => {
+    try {
+      const catalog = (await VaultService.ListVaults()) ?? []
+      const active = catalog.find((vault) => vault.active)
+      setActiveVaultName(active?.name ?? null)
+    } catch (reason) {
+      console.error('No se pudo consultar la bóveda activa:', reason)
+      setActiveVaultName(null)
+    }
+  }, [])
 
   const refreshVaultStatus = useCallback(async () => {
     try {
@@ -203,6 +216,7 @@ function App() {
   }, [vaultStatus.unlocked])
 
   useEffect(() => { void refreshVaultStatus() }, [refreshVaultStatus])
+  useEffect(() => { void refreshActiveVault() }, [refreshActiveVault])
   useEffect(() => { void refreshGroups() }, [refreshGroups])
   useEffect(() => {
     if (!vaultStatus.unlocked) {
@@ -448,7 +462,7 @@ function App() {
           </div>
           <div className="profile-row">
             <div className="profile-avatar">G</div>
-            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.10.0</span></div>
+            <div className="profile-copy"><strong>GEN2FA</strong><span>Núcleo OTP · 0.11.0</span></div>
             <button className="icon-button subtle" aria-label="Configuración" onClick={() => setPage('settings')}><Icon name="more" size={18}/></button>
           </div>
         </div>
@@ -459,6 +473,13 @@ function App() {
           <div className="breadcrumb"><span>GEN2FA</span><span className="breadcrumb-slash">/</span><strong>{meta.title}</strong></div>
           <div className="topbar-actions">
             <div className="offline-indicator"><span className="status-dot"/> <span>Modo local</span></div>
+            <div title={activeVaultName ? `Bóveda activa: ${activeVaultName}` : 'Sin bóveda activa'} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', border: '1px solid var(--border-color, #333)', borderRadius: 9, maxWidth: 250, minWidth: 0 }}>
+              <Icon name="shieldCheck" size={17}/>
+              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.25 }}>
+                <strong style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeVaultName ?? 'Sin bóveda activa'}</strong>
+                <span style={{ fontSize: 10, opacity: 0.7 }}>{vaultStatus.setupPending ? 'Creación pendiente' : vaultStatus.unlocked ? 'Desbloqueada' : vaultStatus.vaultExists ? 'Bloqueada' : 'Sin configurar'}</span>
+              </div>
+            </div>
             <div className="topbar-divider"/>
             <button className="icon-button notification-button" aria-label="Abrir controles de bóveda" onClick={() => setDialog('vault')}><Icon name={vaultStatus.unlocked ? 'lock' : 'shieldCheck'} size={18}/><i/></button>
             <div className="top-avatar">G</div>
@@ -474,13 +495,13 @@ function App() {
             </div>
           </div>
 
-          {page === 'dashboard' && <Dashboard vaultStatus={vaultStatus} vaultStatusLoaded={vaultStatusLoaded} accounts={accounts} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} onVault={() => setDialog('vault')} onOpenSecurity={() => setPage('security')} accountActions={accountActions}/>}
+          {page === 'dashboard' && <Dashboard vaultStatus={vaultStatus} vaultStatusLoaded={vaultStatusLoaded} accounts={accounts} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} onVault={() => setDialog('vault')} onOpenSecurity={() => setPage('security')} onManageVaults={() => { setVaultManagerFromDashboard(true); setDialog('vault') }} accountActions={accountActions}/>}
           {page === 'authenticators' && <Authenticators query={query} setQuery={setQuery} accounts={filteredAccounts} allAccounts={accounts} groups={groups} selectedGroupId={selectedGroupId} onSelectGroup={(value) => { setSelectedGroupId(value); setSelectedTag('') }} selectedTag={selectedTag} onSelectTag={setSelectedTag} availableTags={[...new Set(accounts.flatMap(account => account.tags))].sort((a, b) => a.localeCompare(b))} onCreateGroup={() => setGroupDialog(null)} onEditGroup={(group) => setGroupDialog(group)} onDeleteGroup={(group) => void deleteGroup(group)} accountsError={accountsError} onAdd={openAddAccount} onImport={openImportAccounts} accountActions={accountActions} selectedAccountIds={selectedAccountIds} onSelectVisibleAccounts={selectVisibleAccounts} onClearSelection={() => setSelectedAccountIds([])} onBulkOrganize={() => setBulkOrganizationOpen(true)} onBulkFavorite={(favorite) => void setSelectedFavorites(favorite)} onBulkDelete={() => void deleteSelectedAccounts()} onBulkExport={openQRExport}/>}
           {page === 'security' && <SecurityCenter vaultUnlocked={vaultStatus.unlocked} onChangePassword={() => setDialog('password')}/>}
           {page === 'backups' && <BackupCenter />}
           {page !== 'dashboard' && page !== 'authenticators' && page !== 'security' && page !== 'backups' && <FeaturePage page={page} onAction={() => setDialog('vault')}/>}
 
-          <footer className="app-footer"><span>GEN2FA <b>0.10.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
+          <footer className="app-footer"><span>GEN2FA <b>0.11.0</b></span><span><i/> Aplicación de escritorio local</span><span>Hecho para mantener tus códigos bajo tu control.</span></footer>
         </div>
       </main>
 
@@ -489,7 +510,9 @@ function App() {
         status={vaultStatus}
         statusLoaded={vaultStatusLoaded}
         onRefresh={refreshVaultStatus}
-        onClose={() => setDialog(null)}
+        startAtManager={vaultManagerFromDashboard}
+        onVaultCatalogChanged={refreshActiveVault}
+        onClose={() => { setVaultManagerFromDashboard(false); setDialog(null) }}
       />}
       {(dialog === 'add' || dialog === 'import') && vaultStatus.unlocked && <AccountDialog kind={dialog} onClose={() => setDialog(null)} onSaved={onAccountSaved}/>}
       {dialog === 'qr' && vaultStatus.unlocked && <QRImportDialog onClose={() => setDialog(null)} onImported={onAccountSaved}/>}
@@ -504,7 +527,7 @@ function App() {
   )
 }
 
-function Dashboard({ vaultStatus, vaultStatusLoaded, accounts, accountsError, onAdd, onImport, onVault, onOpenSecurity, accountActions }: {
+function Dashboard({ vaultStatus, vaultStatusLoaded, accounts, accountsError, onAdd, onImport, onVault, onOpenSecurity, onManageVaults, accountActions }: {
   vaultStatus: VaultState
   vaultStatusLoaded: boolean
   accounts: AccountView[]
@@ -513,6 +536,7 @@ function Dashboard({ vaultStatus, vaultStatusLoaded, accounts, accountsError, on
   onImport: () => void
   onVault: () => void
   onOpenSecurity: () => void
+  onManageVaults: () => void
   accountActions: AccountActions
 }) {
   const [securitySettings, setSecuritySettings] = useState<SecuritySettingsState | null>(null)
@@ -746,6 +770,9 @@ function Dashboard({ vaultStatus, vaultStatusLoaded, accounts, accountsError, on
 
         <button className="security-link" onClick={onOpenSecurity}>
           Abrir centro de seguridad <Icon name="arrowUpRight" size={15}/>
+        </button>
+        <button className="security-link" onClick={onManageVaults}>
+          Administrar bóvedas <Icon name="arrowUpRight" size={15}/>
         </button>
       </section>
     </div>
@@ -1188,7 +1215,7 @@ function SecurityCenter({ vaultUnlocked, onChangePassword }: {
   return <section className="security-center">
     <div className="security-center-intro content-card">
       <div className="feature-icon"><Icon name="shieldCheck" size={30}/></div>
-      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.10.0</div>
+      <div className="feature-kicker">CENTRO DE SEGURIDAD · GEN2FA 0.11.0</div>
       <h2>Tu bóveda, bajo control.</h2>
       <p>Configura cómo se bloquea la sesión y cuánto tiempo permanece un código OTP en el portapapeles. Las preferencias no contienen semillas ni contraseñas.</p>
       <div className="security-session-status">
@@ -1348,15 +1375,17 @@ function FeaturePage({ page, onAction }: { page: Exclude<PageKey, 'dashboard' | 
   return <section className="feature-layout"><div className="feature-main content-card"><div className="feature-icon"><Icon name={item.icon} size={30}/></div><div className="feature-kicker">EN DESARROLLO CONTROLADO</div><h2>{item.title}</h2><p>{item.body}</p><div className="feature-bullets">{item.bullets.map((bullet) => <div key={bullet}><span><Icon name="check" size={13}/></span>{bullet}</div>)}</div><button className="button button-primary" onClick={onAction}>{item.action}<Icon name="arrowUpRight" size={16}/></button></div><aside className="feature-aside content-card"><div className="aside-icon"><Icon name="info" size={19}/></div><h3>Una decisión consciente</h3><p>Las semillas permanecen cifradas dentro de la bóveda; el backend Go realiza las operaciones sensibles y la interfaz solo recibe los datos necesarios para mostrarlos.</p><div className="aside-divider"/><div className="aside-meta"><span>Estado del módulo</span><strong><i/> Preparación</strong></div></aside></section>
 }
 
-type VaultStep = 'loading' | 'create' | 'pending' | 'recovery' | 'unlock' | 'recoveryUnlock' | 'unlocked'
+type VaultStep = 'loading' | 'create' | 'pending' | 'recovery' | 'unlock' | 'recoveryUnlock' | 'unlocked' | 'manage'
 
-function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
+function VaultDialog({ status, statusLoaded, onRefresh, onClose, startAtManager, onVaultCatalogChanged }: {
   status: VaultState
   statusLoaded: boolean
   onRefresh: () => Promise<void>
   onClose: () => void
+  startAtManager: boolean
+  onVaultCatalogChanged: () => Promise<void>
 }) {
-  const initialStep: VaultStep = !statusLoaded ? 'loading' : status.unlocked ? 'unlocked' : status.vaultExists ? 'unlock' : status.setupPending ? 'pending' : 'create'
+  const initialStep: VaultStep = startAtManager ? 'manage' : !statusLoaded ? 'loading' : status.unlocked ? 'unlocked' : status.setupPending ? 'pending' : status.vaultExists ? 'unlock' : 'create'
   const [step, setStep] = useState<VaultStep>(initialStep)
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -1364,26 +1393,145 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
   const [savedConfirmed, setSavedConfirmed] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [vaults, setVaults] = useState<NonNullable<Awaited<ReturnType<typeof VaultService.ListVaults>>>>([])
+  const [vaultCatalogState, setVaultCatalogState] = useState<'loading' | 'ready' | 'error'>(startAtManager ? 'loading' : 'ready')
+  const [vaultCatalogError, setVaultCatalogError] = useState('')
+  const [newVaultName, setNewVaultName] = useState('')
+  const [renamingVaultID, setRenamingVaultID] = useState('')
+  const [renamingVaultName, setRenamingVaultName] = useState('')
+  const [selectedVaultIDs, setSelectedVaultIDs] = useState<string[]>([])
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+
+  const readyVaultIDs = vaults
+    .filter((vault) => vault.status === 'ready')
+    .map((vault) => vault.id)
+
+  const selectedReadyVaultIDs = selectedVaultIDs.filter((id) =>
+    readyVaultIDs.includes(id)
+  )
+
+  const allReadyVaultsSelected =
+    readyVaultIDs.length > 0 &&
+    readyVaultIDs.every((id) => selectedReadyVaultIDs.includes(id))
+
+  const reloadVaultCatalog = async () => {
+    setVaultCatalogState('loading')
+    setVaultCatalogError('')
+
+    try {
+      const latestVaults = (await VaultService.ListVaults()) ?? []
+      const latestReadyIDs = latestVaults
+        .filter((vault) => vault.status === 'ready')
+        .map((vault) => vault.id)
+
+      setVaults(latestVaults)
+      setSelectedVaultIDs((current) => current.filter((id) => latestReadyIDs.includes(id)))
+      setVaultCatalogState('ready')
+      return true
+    } catch (reason) {
+      const message = reason instanceof Error
+        ? reason.message
+        : 'No se pudo consultar el catálogo de bóvedas.'
+
+      setVaultCatalogError(message)
+      setVaultCatalogState('error')
+      return false
+    }
+  }
+
+  const retryVaultCatalog = async () => {
+    if (busy) return
+
+    setBusy(true)
+    try {
+      await reloadVaultCatalog()
+      await onRefresh()
+      await onVaultCatalogChanged()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
+    if (step === 'manage') return
     if (!statusLoaded) return
-    setStep(status.unlocked ? 'unlocked' : status.vaultExists ? 'unlock' : status.setupPending ? 'pending' : 'create')
-  }, [statusLoaded, status.unlocked, status.vaultExists, status.setupPending])
 
-  const close = async () => {
-    if (step === 'recovery' || step === 'pending') {
-      try {
-        await VaultService.CancelPendingSetup()
-        setRecoveryCode('')
-        await onRefresh()
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'No se pudo cancelar la configuración pendiente.')
-        return
-      }
+    if (status.unlocked) {
+      setStep('unlocked')
+      return
     }
+
+    if (status.setupPending) {
+      setStep((current) => current === 'recovery' ? current : 'pending')
+      return
+    }
+
+    if (status.vaultExists) {
+      setStep((current) => current === 'loading' || current === 'pending' ? 'unlock' : current)
+      return
+    }
+
+    setStep((current) => current === 'loading' || current === 'pending' || current === 'unlock' ? 'create' : current)
+  }, [step, statusLoaded, status.unlocked, status.vaultExists, status.setupPending])
+  const close = async () => {
+    if (busy) return
+
+    const refreshPendingStatus = step === 'recovery' || step === 'pending'
+
+    setPassword('')
+    setConfirmPassword('')
+    setRecoveryCode('')
+    setError('')
+
+    // Closing the dialog must never discard a durable pending creation.
+    if (refreshPendingStatus) await onRefresh()
     onClose()
   }
 
+  const resumePendingSetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    setBusy(true)
+
+    try {
+      const code = await VaultService.ResumePendingSetup(password)
+      setRecoveryCode(code)
+      setSavedConfirmed(false)
+      setStep('recovery')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo reanudar la configuración pendiente.')
+    } finally {
+      setPassword('')
+      setBusy(false)
+    }
+  }
+
+  const cancelPendingSetup = async () => {
+    if (busy) return
+
+    setError('')
+    setBusy(true)
+
+    try {
+      await VaultService.CancelPendingSetup()
+      await onVaultCatalogChanged()
+      setPassword('')
+      setConfirmPassword('')
+      setRecoveryCode('')
+      setSavedConfirmed(false)
+      await onRefresh()
+      const refreshedStatus = await VaultService.GetStatus()
+      if (refreshedStatus === null) {
+        throw new Error('No se pudo consultar el estado actualizado de la bóveda.')
+      }
+      setStep(refreshedStatus.vaultExists ? 'unlock' : 'create')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo cancelar la configuracion pendiente.')
+    } finally {
+      setBusy(false)
+    }
+  }
   const createVault = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
@@ -1410,6 +1558,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
       await VaultService.ConfirmRecoverySaved()
       setRecoveryCode('')
       await onRefresh()
+      await onVaultCatalogChanged()
       setStep('unlock')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo guardar la bóveda.')
@@ -1456,12 +1605,388 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
     } finally { setBusy(false) }
   }
 
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) void close() }}>
-    <section className="modal-card vault-modal" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
-      <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar"><Icon name="x" size={19}/></button>
-      <div className="vault-brand-lockup"><img className="vault-brand-logo" src="/GEN2FA-icon-1024.png" alt="GEN2FA" draggable={false}/><div className="vault-brand-copy"><span className="vault-brand-name"><strong>GEN</strong><span>2FA</span></span><span className="vault-brand-caption">SECURE AUTHENTICATOR</span></div></div>
-      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.10.0</div>
+  useEffect(() => {
+    if (!startAtManager) return
+    let active = true
+    setBusy(true)
+    setVaultCatalogState('loading')
+    setVaultCatalogError('')
 
+    VaultService.ListVaults()
+      .then((items) => {
+        if (!active) return
+        setVaults(items ?? [])
+        setVaultCatalogState('ready')
+        setVaultCatalogError('')
+      })
+      .catch((reason: unknown) => {
+        if (!active) return
+        setVaultCatalogError(reason instanceof Error
+          ? reason.message
+          : 'No se pudo cargar el catálogo de bóvedas.')
+        setVaultCatalogState('error')
+      })
+      .finally(() => {
+        if (active) setBusy(false)
+      })
+
+    return () => { active = false }
+  }, [startAtManager])
+  const deleteSelectedVaults = async () => {
+    if (busy || !status.storageReady || vaultCatalogState !== 'ready') return
+
+    const ids = [...selectedReadyVaultIDs]
+    if (ids.length === 0 || deleteConfirmText !== 'ELIMINAR') return
+
+    setError('')
+    setBusy(true)
+
+    let deleteFailure = ''
+
+    try {
+      await VaultService.DeleteVaults(ids)
+    } catch (reason) {
+      deleteFailure = reason instanceof Error
+        ? reason.message
+        : 'No se pudieron eliminar las bóvedas seleccionadas.'
+    }
+
+    let catalogFailure = ''
+    let remainingSelectedCount = ids.length
+    let catalogLoaded = false
+
+    try {
+      const latestVaults = (await VaultService.ListVaults()) ?? []
+      catalogLoaded = true
+      setVaults(latestVaults)
+      setVaultCatalogState('ready')
+      setVaultCatalogError('')
+
+      const remainingIDs = ids.filter((id) =>
+        latestVaults.some((vault) => vault.id === id && vault.status === 'ready')
+      )
+
+      remainingSelectedCount = remainingIDs.length
+      setSelectedVaultIDs(remainingIDs)
+    } catch (reason) {
+      catalogFailure = reason instanceof Error
+        ? reason.message
+        : 'No se pudo volver a consultar el catálogo.'
+      setVaultCatalogError(catalogFailure)
+      setVaultCatalogState('error')
+    }
+
+    let statusFailure = ''
+    try {
+      await onRefresh()
+    } catch (reason) {
+      statusFailure = reason instanceof Error
+        ? reason.message
+        : 'No se pudo actualizar el estado de la sesión.'
+    }
+
+    try {
+      await onVaultCatalogChanged()
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : 'Error desconocido'
+      catalogFailure = catalogFailure
+        ? `${catalogFailure}; ${detail}`
+        : detail
+    }
+
+    if (!deleteFailure || (catalogLoaded && remainingSelectedCount === 0)) {
+      setSelectedVaultIDs([])
+      setDeleteConfirmOpen(false)
+      setDeleteConfirmText('')
+      setRenamingVaultID('')
+      setRenamingVaultName('')
+      setPassword('')
+      setConfirmPassword('')
+      setRecoveryCode('')
+      setSavedConfirmed(false)
+
+      if (deleteFailure) {
+        setError(`El backend devolvió un error, pero el catálogo confirma que las bóvedas seleccionadas ya no están registradas. Detalle: ${deleteFailure}`)
+      } else if (catalogFailure || statusFailure) {
+        const details = [catalogFailure, statusFailure].filter(Boolean).join(' ')
+        setError(`Las bóvedas se eliminaron, pero hubo un problema al actualizar la vista. ${details}`)
+      }
+    } else {
+      setDeleteConfirmText('')
+
+      const details = [
+        `No se pudo completar la eliminación: ${deleteFailure}`,
+        catalogFailure ? `No se pudo actualizar el catálogo: ${catalogFailure}` : '',
+        statusFailure ? `No se pudo actualizar la sesión: ${statusFailure}` : '',
+        'La operación puede haber quedado registrada para recuperación. No cierres ni sustituyas manualmente los archivos de bóveda.'
+      ].filter(Boolean)
+
+      setError(details.join(' '))
+    }
+
+    setBusy(false)
+  }
+
+  const openVaultManager = async () => {
+    setError('')
+    setBusy(true)
+    setStep('manage')
+
+    try {
+      setRenamingVaultID('')
+      setSelectedVaultIDs([])
+      setDeleteConfirmOpen(false)
+      setDeleteConfirmText('')
+      await reloadVaultCatalog()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selectVault = async (id: string) => {
+    if (busy || !status.storageReady || vaultCatalogState !== 'ready') return
+    const wasActive = vaults.some((vault) => vault.id === id && vault.active)
+    setError('')
+    setBusy(true)
+    try {
+      await VaultService.SelectVault(id)
+      setPassword('')
+      await onRefresh()
+      setVaults((await VaultService.ListVaults()) ?? [])
+      await onVaultCatalogChanged()
+      setStep(wasActive && status.unlocked ? 'unlocked' : 'unlock')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo cambiar de bóveda.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveVaultRename = async (id: string) => {
+    if (busy) return
+    if (!renamingVaultName.trim()) {
+      setError('Introduce un nombre para la bóveda.')
+      return
+    }
+    setError('')
+    setBusy(true)
+    try {
+      await VaultService.RenameVault(id, renamingVaultName.trim())
+      setVaults((await VaultService.ListVaults()) ?? [])
+      await onVaultCatalogChanged()
+      setRenamingVaultID('')
+      setRenamingVaultName('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo renombrar la bóveda.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const createNamedVault = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (deleteConfirmOpen) return
+    if (!status.storageReady || vaultCatalogState !== 'ready') {
+      setError('No se puede crear una bóveda mientras el almacenamiento o el catálogo no estén verificados.')
+      return
+    }
+    setError('')
+
+    if (!newVaultName.trim()) {
+      setError('Introduce un nombre para la bóveda.')
+      return
+    }
+    if (password.length < 12) {
+      setError('La contraseña debe tener al menos 12 caracteres.')
+      return
+    }
+    if (password !== confirmPassword) {
+      setError('Las contraseñas no coinciden.')
+      return
+    }
+
+    setBusy(true)
+    try {
+      if (status.unlocked) {
+        await SecurityService.LockVault()
+        await onRefresh()
+      }
+
+      const code = await VaultService.CreateVaultWithName(newVaultName.trim(), password)
+      setRecoveryCode(code)
+      setSavedConfirmed(false)
+      setNewVaultName('')
+      setStep('recovery')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo crear la bóveda.')
+    } finally {
+      setPassword('')
+      setConfirmPassword('')
+      setBusy(false)
+    }
+  }
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) void close() }}>
+    <section className="modal-card vault-modal" role="dialog" aria-modal="true" aria-labelledby="vault-dialog-title">
+      <button className="modal-close icon-button" onClick={() => void close()} aria-label="Cerrar" disabled={busy}><Icon name="x" size={19}/></button>
+      <div className="vault-brand-lockup"><img className="vault-brand-logo" src="/GEN2FA-icon-1024.png" alt="GEN2FA" draggable={false}/><div className="vault-brand-copy"><span className="vault-brand-name"><strong>GEN</strong><span>2FA</span></span><span className="vault-brand-caption">SECURE AUTHENTICATOR</span></div></div>
+      <div className="feature-kicker">BÓVEDA CIFRADA · GEN2FA 0.11.0</div>
+
+      {step === 'manage' && <>
+        <h2 id="vault-dialog-title">Administrar bóvedas</h2>
+        <p className="modal-body">Cada bóveda mantiene sus autenticadores y credenciales de forma independiente.</p>
+        {statusLoaded && !status.storageReady && <div className="modal-error" role="alert">
+          No se puede verificar el almacenamiento local. No crees ni elimines bóvedas hasta recuperar el acceso.
+          <button className="button button-secondary" type="button" onClick={() => void retryVaultCatalog()} disabled={busy}>
+            Reintentar comprobación
+          </button>
+        </div>}
+
+        {readyVaultIDs.length > 0 && <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, margin: '18px 0 10px' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={allReadyVaultsSelected}
+              onChange={(event) => setSelectedVaultIDs(event.target.checked ? readyVaultIDs : [])}
+              disabled={busy || deleteConfirmOpen || Boolean(renamingVaultID) || !status.storageReady || vaultCatalogState !== 'ready'}
+              style={{ width: 18, height: 18, flex: '0 0 auto' }}
+            />
+            <span>Seleccionar todas las bóvedas listas ({readyVaultIDs.length})</span>
+          </label>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => {
+              setError('')
+              setDeleteConfirmText('')
+              setDeleteConfirmOpen(true)
+            }}
+            disabled={busy || deleteConfirmOpen || Boolean(renamingVaultID) || !status.storageReady || vaultCatalogState !== 'ready' || selectedReadyVaultIDs.length === 0}
+          >
+            Eliminar seleccionadas ({selectedReadyVaultIDs.length})
+          </button>
+        </div>}
+
+        <div style={{ display: 'grid', gap: 10, margin: '18px 0' }}>
+          {vaultCatalogState === 'loading' && <p className="vault-hint">Consultando el catálogo de bóvedas...</p>}
+          {vaultCatalogState === 'error' && <div className="modal-error" role="alert">
+            No se pudo consultar el catálogo. No significa que esté vacío.
+            <p>{vaultCatalogError}</p>
+            <button className="button button-secondary" type="button" onClick={() => void retryVaultCatalog()} disabled={busy}>
+              Reintentar consulta
+            </button>
+          </div>}
+          {vaultCatalogState === 'ready' && vaults.length === 0 && <p className="vault-hint">No hay bóvedas registradas. Puedes crear una nueva.</p>}
+          {vaultCatalogState === 'ready' && vaults.map((vault) => <div key={vault.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 12, border: '1px solid var(--border-color, #333)', borderRadius: 10 }}>
+            {vault.status === 'ready' && <input
+              type="checkbox"
+              aria-label={`Seleccionar ${vault.name} para eliminar`}
+              checked={selectedVaultIDs.includes(vault.id)}
+              onChange={(event) => setSelectedVaultIDs((current) =>
+                event.target.checked
+                  ? [...new Set([...current, vault.id])]
+                  : current.filter((id) => id !== vault.id)
+              )}
+              disabled={busy || deleteConfirmOpen || Boolean(renamingVaultID) || !status.storageReady || vaultCatalogState !== 'ready'}
+              style={{ width: 18, height: 18, flex: '0 0 auto' }}
+            />}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              {renamingVaultID === vault.id ? <>
+                <form onSubmit={(event) => { event.preventDefault(); void saveVaultRename(vault.id) }} style={{ display: 'flex', gap: 8 }}>
+                  <input className="vault-input" value={renamingVaultName} onChange={(event) => setRenamingVaultName(event.target.value)} maxLength={48} autoFocus />
+                  <button className="button button-primary" type="submit" disabled={busy}>Guardar</button>
+                  <button className="button button-secondary" type="button" onClick={() => setRenamingVaultID('')} disabled={busy}>Cancelar</button>
+                </form>
+              </> : <>
+                <strong>{vault.name}</strong>
+                <div className="vault-hint">
+                  {vault.active ? 'Bóveda activa' : 'Bóveda disponible'}
+                  {' · '}
+                  {vault.status === 'ready' ? 'Lista' : 'Creación pendiente'}
+                  {' · '}
+                  {vault.id === 'legacy' ? 'Heredada' : 'Independiente'}
+                </div>
+              </>}
+            </div>
+            {renamingVaultID !== vault.id && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {vault.status === 'ready' && !vault.active && <button className="button button-primary" onClick={() => void selectVault(vault.id)} disabled={busy || deleteConfirmOpen || !status.storageReady || vaultCatalogState !== 'ready'}>Seleccionar</button>}
+              {vault.status === 'ready' && <button className="button button-secondary" onClick={() => { setRenamingVaultID(vault.id); setRenamingVaultName(vault.name); setError('') }} disabled={busy || deleteConfirmOpen || !status.storageReady || vaultCatalogState !== 'ready'}>Renombrar</button>}
+            </div>}
+          </div>)}
+        </div>
+
+        {deleteConfirmOpen && <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="delete-vault-title"
+          style={{ border: '1px solid #b42318', borderRadius: 10, padding: 14, margin: '16px 0' }}
+        >
+          <h3 id="delete-vault-title">Confirmar eliminación permanente</h3>
+          <p className="modal-body">Se eliminarán permanentemente estas bóvedas y sus archivos cifrados:</p>
+          <ul style={{ margin: '8px 0 14px', paddingLeft: 22 }}>
+            {vaults.filter((vault) => selectedReadyVaultIDs.includes(vault.id)).map((vault) =>
+              <li key={vault.id}>{vault.name}</li>
+            )}
+          </ul>
+          <p className="vault-hint">
+            La operación no se puede deshacer. Si eliminas la bóveda activa, GEN2FA
+            cerrará la sesión y seleccionará otra disponible. Si eliminas todas,
+            tendrás que crear una nueva bóveda.
+          </p>
+          <label className="vault-label" htmlFor="delete-vault-confirmation">
+            Escribe exactamente ELIMINAR para continuar
+          </label>
+          <input
+            id="delete-vault-confirmation"
+            className="vault-input"
+            type="text"
+            autoComplete="off"
+            maxLength={8}
+            value={deleteConfirmText}
+            onChange={(event) => setDeleteConfirmText(event.target.value)}
+            disabled={busy}
+          />
+          {error && <div className="modal-error" role="alert">{error}</div>}
+          <div className="modal-actions">
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => {
+                setDeleteConfirmOpen(false)
+                setDeleteConfirmText('')
+                setError('')
+              }}
+              disabled={busy}
+            >
+              Cancelar
+            </button>
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => void deleteSelectedVaults()}
+              disabled={busy || !status.storageReady || vaultCatalogState !== 'ready' || deleteConfirmText !== 'ELIMINAR' || selectedReadyVaultIDs.length === 0}
+              style={{ backgroundColor: '#b42318', borderColor: '#b42318', color: '#fff' }}
+            >
+              {busy ? 'Eliminando...' : `Eliminar ${selectedReadyVaultIDs.length} bóveda(s)`}
+            </button>
+          </div>
+        </div>}
+
+        <div className="aside-divider"/>
+        <h3>Nueva bóveda independiente</h3>
+        <form className="vault-form" onSubmit={createNamedVault}>
+          <label className="vault-label" htmlFor="new-vault-name">Nombre de la bóveda</label>
+          <input id="new-vault-name" className="vault-input" value={newVaultName} onChange={(event) => setNewVaultName(event.target.value)} maxLength={48} required />
+          <label className="vault-label" htmlFor="new-vault-password">Contraseña maestra</label>
+          <input id="new-vault-password" className="vault-input" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={12} maxLength={1024} required />
+          <label className="vault-label" htmlFor="new-vault-confirm">Confirmar contraseña</label>
+          <input id="new-vault-confirm" className="vault-input" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={1024} required />
+          {error && <div className="modal-error" role="alert">{error}</div>}
+          <div className="modal-actions">
+            <button className="button button-secondary" type="button" onClick={() => { setPassword(''); setConfirmPassword(''); setStep(status.unlocked ? 'unlocked' : status.vaultExists ? 'unlock' : 'create') }} disabled={busy}>Volver</button>
+            <button className="button button-primary" type="submit" disabled={busy || deleteConfirmOpen || !status.storageReady || vaultCatalogState !== 'ready'}>{busy ? 'Creando...' : 'Crear bóveda'}</button>
+          </div>
+        </form>
+      </>}
       {step === 'loading' && <><h2 id="vault-dialog-title">Comprobando almacenamiento</h2><p className="modal-body">Consultando el estado local de la bóveda...</p></>}
 
       {step === 'create' && <>
@@ -1481,22 +2006,31 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
       </>}
 
       {step === 'pending' && <>
-        <h2 id="vault-dialog-title">Configuración sin terminar</h2>
-        <p className="modal-body">Hay una creación de bóveda pendiente en memoria, pero esta pantalla ya no conserva la clave de recuperación que se mostró anteriormente. Por seguridad, GEN2FA no puede volver a mostrarla.</p>
-        <div className="modal-notice"><Icon name="info" size={17}/><span>Descarta esta operación incompleta y crea una bóveda nueva. No existe todavía un archivo de bóveda guardado.</span></div>
-        {error && <div className="modal-error" role="alert">{error}</div>}
-        <div className="modal-actions"><button className="button button-primary" onClick={async () => { setBusy(true); setError(''); try { await VaultService.CancelPendingSetup(); await onRefresh(); setStep('create') } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo descartar la operación.') } finally { setBusy(false) } }} disabled={busy}>{busy ? 'Descartando...' : 'Descartar y empezar de nuevo'}</button></div>
+        <h2 id="vault-dialog-title">Reanudar configuración pendiente</h2>
+        <p className="modal-body">Hay una creación de bóveda sin terminar. Introduce la contraseña maestra utilizada al iniciarla para recuperar y volver a mostrar la misma clave de recuperación.</p>
+        <form className="vault-form" onSubmit={resumePendingSetup}>
+          <label className="vault-label" htmlFor="pending-master-password">Contraseña maestra</label>
+          <input id="pending-master-password" className="vault-input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} maxLength={1024} required />
+          {error && <div className="modal-error" role="alert">{error}</div>}
+          <div className="modal-notice"><Icon name="info" size={17}/><span>La contraseña solo se utiliza para recuperar la clave de esta operación. GEN2FA no la guarda.</span></div>
+          <div className="modal-actions">
+            <button className="button button-primary" type="submit" disabled={busy || !password}>{busy ? 'Recuperando...' : 'Reanudar creación'}</button>
+            <button className="button button-secondary" type="button" onClick={() => void cancelPendingSetup()} disabled={busy}>{busy ? 'Procesando...' : 'Cancelar creación'}</button>
+          </div>
+        </form>
       </>}
-
       {step === 'recovery' && <>
         <h2 id="vault-dialog-title">Guarda tu clave de recuperación</h2>
-        <p className="modal-body">Esta clave permite recuperar la bóveda si olvidas la contraseña. GEN2FA no la guardará ni podrá volver a mostrarla.</p>
+        <p className="modal-body">Esta clave permite recuperar la bóveda si olvidas la contraseña. GEN2FA no la almacena en texto legible. Si cierras antes de confirmar, puedes volver a mostrarla reanudando la creación con tu contraseña maestra.</p>
         <div className="recovery-code-box"><code>{recoveryCode}</code></div>
         <p className="vault-hint">Anótala o guárdala en un gestor seguro distinto. No la almacenes junto al archivo de la bóveda.</p>
         <label className="vault-check"><input type="checkbox" checked={savedConfirmed} onChange={(event) => setSavedConfirmed(event.target.checked)}/><span>He guardado la clave de recuperación en un lugar seguro.</span></label>
         {error && <div className="modal-error" role="alert">{error}</div>}
-        <div className="modal-notice"><Icon name="info" size={17}/><span>Al confirmar, el archivo cifrado se guardará en el perfil de Windows. La clave no podrá recuperarse desde la aplicación.</span></div>
-        <div className="modal-actions"><button className="button button-primary" onClick={() => void confirmRecovery()} disabled={busy || !savedConfirmed}>{busy ? 'Guardando...' : 'Confirmar y guardar bóveda'}</button></div>
+        <div className="modal-notice"><Icon name="info" size={17}/><span>Al confirmar, el archivo cifrado se guardará en el perfil de Windows. Una vez confirmada la bóveda, la clave no podrá volver a mostrarse desde la aplicación.</span></div>
+        <div className="modal-actions">
+          <button className="button button-secondary" onClick={() => void cancelPendingSetup()} disabled={busy}>Cancelar creación</button>
+          <button className="button button-primary" onClick={() => void confirmRecovery()} disabled={busy || !savedConfirmed}>{busy ? 'Guardando...' : 'Confirmar y guardar boveda'}</button>
+        </div>
       </>}
 
       {step === 'unlock' && <>
@@ -1509,6 +2043,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
           <div className="modal-actions"><button className="button button-primary" type="submit" disabled={busy || !password}>{busy ? 'Desbloqueando...' : 'Desbloquear'}</button></div>
         </form>
         <button className="vault-text-action" onClick={() => { setError(''); setStep('recoveryUnlock') }}>Usar clave de recuperación</button>
+        <button className="vault-text-action" onClick={() => void openVaultManager()} disabled={busy}>Administrar bóvedas</button>
       </>}
 
       {step === 'recoveryUnlock' && <>
@@ -1527,6 +2062,7 @@ function VaultDialog({ status, statusLoaded, onRefresh, onClose }: {
         <h2 id="vault-dialog-title">Bóveda desbloqueada</h2>
         <p className="modal-body">La bóveda está desbloqueada. Ya puedes añadir y gestionar autenticadores; las semillas permanecen dentro del backend y del archivo cifrado.</p>
         <div className="modal-notice"><Icon name="shieldCheck" size={17}/><span>Las operaciones criptográficas y el contenido descifrado permanecen en el backend. Al cerrar la aplicación, la sesión se bloquea.</span></div>
+        <button className="vault-text-action" onClick={() => void openVaultManager()} disabled={busy}>Administrar bóvedas</button>
         {error && <div className="modal-error" role="alert">{error}</div>}
         <div className="modal-actions"><button className="button button-secondary" onClick={() => void close()}>Cerrar</button><button className="button button-primary" onClick={() => void lockVault()} disabled={busy}>{busy ? 'Bloqueando...' : 'Bloquear bóveda'}</button></div>
       </>}

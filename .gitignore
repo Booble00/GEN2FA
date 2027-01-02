@@ -40,3 +40,6 @@ GEN2FA/backups/
 # Archivos temporales
 *.log
 *.tmp
+
+# Paquetes de distribución locales
+/dist/

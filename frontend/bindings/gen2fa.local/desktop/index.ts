@@ -25,5 +25,6 @@ export type {
     QRExportImage,
     QRExportResult,
     QRImportPreview,
-    SecuritySettings
+    SecuritySettings,
+    VaultInfo
 } from "./models.js";
